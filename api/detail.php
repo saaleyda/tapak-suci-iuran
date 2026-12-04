@@ -90,7 +90,7 @@ if (!empty($verif_raw)) {
 }
 
 $qrImageUrl = 'assets/qris.jpeg';
-$qrImageExists = is_file(__DIR__ . '/' . $qrImageUrl);
+$qrImageExists = true;
 
 $upload_message = '';
 $upload_message_type = 'info';
