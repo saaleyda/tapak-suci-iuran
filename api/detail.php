@@ -89,8 +89,8 @@ if (!empty($verif_raw)) {
     }
 }
 
-$qrImageUrl = 'assets/qris.jpeg';
-$qrImageExists = true;
+$qrImageUrl = 'data:image/jpeg;base64,' . base64_encode(file_get_contents(__DIR__ . '/assets/qris.jpeg'));
+$qrImageExists = true; 
 
 $upload_message = '';
 $upload_message_type = 'info';
