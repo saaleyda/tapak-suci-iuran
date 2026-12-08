@@ -89,6 +89,7 @@ if (!empty($verif_raw)) {
     }
 }
 
+// QRIS diubah ke Base64 agar tembus Vercel
 $qrImageUrl = 'data:image/jpeg;base64,' . base64_encode(file_get_contents(__DIR__ . '/assets/qris.jpeg'));
 $qrImageExists = true; 
 
@@ -130,56 +131,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'uploa
                 $upload_message_type = 'danger';
             } else {
                 $fileExt = $allowedMimeExt[$mimeType];
-$fileName = 'bukti_' . $no_siswa . '_multi_' . date('YmdHis') . '.' . $fileExt;
+                $fileName = 'bukti_' . $no_siswa . '_multi_' . date('YmdHis') . '.' . $fileExt;
 
-// --- PROSES KOMPRESI GAMBAR (FASE 1) ---
-$tmpFilePath = $file['tmp_name'];
-$finalMimeType = $mimeType;
+                // --- PROSES KOMPRESI GAMBAR (DENGAN PENGAMAN GD) ---
+                $tmpFilePath = $file['tmp_name'];
+                $finalMimeType = $mimeType;
 
-// Jika file adalah gambar (JPG, PNG, WEBP), kompres!
-if (in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'])) {
-    $image = null;
-    if ($mimeType === 'image/jpeg') $image = imagecreatefromjpeg($tmpFilePath);
-    if ($mimeType === 'image/png') $image = imagecreatefrompng($tmpFilePath);
-    if ($mimeType === 'image/webp') $image = imagecreatefromwebp($tmpFilePath);
+                // Cek apakah GD library tersedia di server
+                if (function_exists('imagecreatefromjpeg') && in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'])) {
+                    $image = null;
+                    if ($mimeType === 'image/jpeg') $image = @imagecreatefromjpeg($tmpFilePath);
+                    if ($mimeType === 'image/png')  $image = @imagecreatefrompng($tmpFilePath);
+                    if ($mimeType === 'image/webp') $image = @imagecreatefromwebp($tmpFilePath);
 
-    if ($image !== false) {
-        // Resize jika lebarnya lebih dari 800px
-        $width = imagesx($image);
-        $height = imagesy($image);
-        
-        if ($width > 800) {
-            $newWidth = 800;
-            $newHeight = floor($height * ($newWidth / $width));
-            $newImage = imagecreatetruecolor($newWidth, $newHeight);
-            
-            // Pertahankan transparansi untuk PNG
-            if ($mimeType === 'image/png') {
-                imagealphablending($newImage, false);
-                imagesavealpha($newImage, true);
-                $transparent = imagecolorallocatealpha($newImage, 255, 255, 255, 127);
-                imagefilledrectangle($newImage, 0, 0, $newWidth, $newHeight, $transparent);
-            }
-            
-            imagecopyresampled($newImage, $image, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height);
-            imagedestroy($image);
-            $image = $newImage;
-        }
+                    if ($image !== false) {
+                        $width = imagesx($image);
+                        $height = imagesy($image);
+                        
+                        if ($width > 800) {
+                            $newWidth = 800;
+                            $newHeight = floor($height * ($newWidth / $width));
+                            $newImage = imagecreatetruecolor($newWidth, $newHeight);
+                            
+                            if ($mimeType === 'image/png') {
+                                imagealphablending($newImage, false);
+                                imagesavealpha($newImage, true);
+                                $transparent = imagecolorallocatealpha($newImage, 255, 255, 255, 127);
+                                imagefilledrectangle($newImage, 0, 0, $newWidth, $newHeight, $transparent);
+                            }
+                            
+                            imagecopyresampled($newImage, $image, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height);
+                            imagedestroy($image);
+                            $image = $newImage;
+                        }
 
-        // Simpan gambar terkompresi ke file sementara baru
-        $compressedPath = sys_get_temp_dir() . '/compressed_' . uniqid() . '.jpg';
-        imagejpeg($image, $compressedPath, 60); // Kualitas 60% (cukup jelas, ukuran kecil)
-        imagedestroy($image);
+                        $compressedPath = sys_get_temp_dir() . '/compressed_' . uniqid() . '.jpg';
+                        imagejpeg($image, $compressedPath, 60);
+                        imagedestroy($image);
 
-        // Timpa path dan mime untuk proses upload
-        $tmpFilePath = $compressedPath;
-        $fileName = str_replace('.' . $fileExt, '.jpg', $fileName);
-        $finalMimeType = 'image/jpeg';
-    }
-}
-// ----------------------------------------
+                        $tmpFilePath = $compressedPath;
+                        $fileName = str_replace('.' . $fileExt, '.jpg', $fileName);
+                        $finalMimeType = 'image/jpeg';
+                    }
+                }
+                // ----------------------------------------
 
-$uploadResult = sheets_upload_file_to_drive($tmpFilePath, $fileName, $finalMimeType);
+                $uploadResult = sheets_upload_file_to_drive($tmpFilePath, $fileName, $finalMimeType);
 
                 if (($uploadResult['success'] ?? false) && !empty($uploadResult['fileUrl'])) {
                     $fileUrl = $uploadResult['fileUrl'];
@@ -230,7 +227,7 @@ $csrf_token = ensure_csrf_token();
     <title>Kartu SPP Digital - <?= htmlspecialchars($nama_siswa); ?></title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link rel="icon" type="image/jpeg" href="assets/Logo_Tapak_Suci_Galunggung.jpeg">
+    <link rel="icon" type="image/jpeg" href="data:image/jpeg;base64,<?= base64_encode(file_get_contents(__DIR__ . '/assets/Logo_Tapak_Suci_Galunggung.jpeg')); ?>">
     <style>
         :root{--primary-dark:#8B0000;--primary-light:#a00000;--accent-gold:#FFD700;--bg-light:#f4f6f9;--text-dark:#212529;--text-muted:#6c757d;--success:#198754;--warning:#ffc107;--danger:#dc3545;--info:#0dcaf0;}
         body{background:var(--bg-light);font-family:'Segoe UI',system-ui,sans-serif;color:var(--text-dark);}
@@ -511,4 +508,4 @@ $csrf_token = ensure_csrf_token();
         nominalInput.addEventListener('input', hitungTotal);
     </script>
 </body>
-</html>
+</html>v
