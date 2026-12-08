@@ -201,70 +201,34 @@ function sheets_update_verification($idVerifikasi, $status, $adminProses = null,
     return sheets_append('Verifikasi_bukti', $fullRow, 'update', $idVerifikasi);
 }
 
-/**
- * ==============================================================================
-// FUNGSI: UPLOAD FILE BUKTI KE GOOGLE DRIVE MELALUI APPS SCRIPT
-// ==============================================================================
- */
-
-/**
- * Kirim file bukti transfer ke Apps Script untuk disimpan di Google Drive.
- * $filePath: path lokal file yang di-upload
- * $fileName: nama file yang akan disimpan di Drive
- * $mimeType: mime type file (contoh: image/jpeg, image/png, application/pdf)
- * Mengembalikan ['success'=>true, 'fileUrl'=>..., 'fileId'=>...] atau ['success'=>false, 'error'=>...]
- */
 function sheets_upload_file_to_drive($filePath, $fileName, $mimeType = 'application/octet-stream') {
     if (!is_file($filePath)) {
-        return ['success' => false, 'error' => 'File tidak ditemukan: ' . $filePath];
+        return ['success' => false, 'error' => 'File tidak ditemukan'];
     }
 
-    // fix #19: guard ukuran file (max 5MB) sebelum dibaca ke memori
     $fileSize = @filesize($filePath);
-    if ($fileSize === false || $fileSize <= 0) {
-        return ['success' => false, 'error' => 'File kosong atau tidak terbaca'];
-    }
-    if ($fileSize > 5 * 1024 * 1024) {
-        return ['success' => false, 'error' => 'Ukuran file melebihi 5MB'];
+    if ($fileSize === false || $fileSize <= 0 || $fileSize > 5 * 1024 * 1024) {
+        return ['success' => false, 'error' => 'Ukuran file tidak valid / lebih dari 5MB'];
     }
 
+    // Ubah file menjadi Base64
     $fileContent = file_get_contents($filePath);
-    if ($fileContent === false) {
-        return ['success' => false, 'error' => 'Gagal membaca file'];
-    }
+    $base64Data = base64_encode($fileContent);
 
-    // Build multipart/form-data request manually
-    $boundary = '----PHPFormBoundary' . uniqid();
-    $body = '';
-
-    // Field: action
-    $body .= "--{$boundary}\r\n";
-    $body .= 'Content-Disposition: form-data; name="action"' . "\r\n\r\n";
-    $body .= 'upload_drive' . "\r\n";
-
-    // Field: file_name
-    $body .= "--{$boundary}\r\n";
-    $body .= 'Content-Disposition: form-data; name="file_name"' . "\r\n\r\n";
-    $body .= $fileName . "\r\n";
-
-    // Field: file (binary)
-    $body .= "--{$boundary}\r\n";
-    $body .= 'Content-Disposition: form-data; name="file"; filename="' . $fileName . '"' . "\r\n";
-    $body .= 'Content-Type: ' . $mimeType . "\r\n";
-    $body .= 'Content-Transfer-Encoding: binary' . "\r\n\r\n";
-    $body .= $fileContent . "\r\n";
-    $body .= "--{$boundary}--\r\n";
+    $payload = json_encode([
+        'action' => 'upload_drive_base64',
+        'file_name' => $fileName,
+        'mime_type' => $mimeType,
+        'file_data' => $base64Data
+    ]);
 
     $ch = curl_init(WEB_APP_URL);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_POST, true);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     curl_setopt($ch, CURLOPT_TIMEOUT, 60);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, [
-        'Content-Type: multipart/form-data; boundary=' . $boundary,
-        'Content-Length: ' . strlen($body)
-    ]);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
 
     $response = curl_exec($ch);
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -272,13 +236,8 @@ function sheets_upload_file_to_drive($filePath, $fileName, $mimeType = 'applicat
 
     $result = json_decode($response, true);
     if (!is_array($result)) {
-        return [
-            'success' => false,
-            'error' => 'Respons Apps Script tidak valid (HTTP ' . $httpCode . ')'
-        ];
+        return ['success' => false, 'error' => 'Respons Apps Script tidak valid (HTTP ' . $httpCode . ')'];
     }
 
-    $result['http_code'] = $httpCode;
     return $result;
 }
-?>
