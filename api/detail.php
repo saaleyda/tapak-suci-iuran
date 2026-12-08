@@ -130,8 +130,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'uploa
                 $upload_message_type = 'danger';
             } else {
                 $fileExt = $allowedMimeExt[$mimeType];
-                $fileName = 'bukti_' . $no_siswa . '_multi_' . date('YmdHis') . '.' . $fileExt;
-                $uploadResult = sheets_upload_file_to_drive($file['tmp_name'], $fileName, $mimeType);
+$fileName = 'bukti_' . $no_siswa . '_multi_' . date('YmdHis') . '.' . $fileExt;
+
+// --- PROSES KOMPRESI GAMBAR (FASE 1) ---
+$tmpFilePath = $file['tmp_name'];
+$finalMimeType = $mimeType;
+
+// Jika file adalah gambar (JPG, PNG, WEBP), kompres!
+if (in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'])) {
+    $image = null;
+    if ($mimeType === 'image/jpeg') $image = imagecreatefromjpeg($tmpFilePath);
+    if ($mimeType === 'image/png') $image = imagecreatefrompng($tmpFilePath);
+    if ($mimeType === 'image/webp') $image = imagecreatefromwebp($tmpFilePath);
+
+    if ($image !== false) {
+        // Resize jika lebarnya lebih dari 800px
+        $width = imagesx($image);
+        $height = imagesy($image);
+        
+        if ($width > 800) {
+            $newWidth = 800;
+            $newHeight = floor($height * ($newWidth / $width));
+            $newImage = imagecreatetruecolor($newWidth, $newHeight);
+            
+            // Pertahankan transparansi untuk PNG
+            if ($mimeType === 'image/png') {
+                imagealphablending($newImage, false);
+                imagesavealpha($newImage, true);
+                $transparent = imagecolorallocatealpha($newImage, 255, 255, 255, 127);
+                imagefilledrectangle($newImage, 0, 0, $newWidth, $newHeight, $transparent);
+            }
+            
+            imagecopyresampled($newImage, $image, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height);
+            imagedestroy($image);
+            $image = $newImage;
+        }
+
+        // Simpan gambar terkompresi ke file sementara baru
+        $compressedPath = sys_get_temp_dir() . '/compressed_' . uniqid() . '.jpg';
+        imagejpeg($image, $compressedPath, 60); // Kualitas 60% (cukup jelas, ukuran kecil)
+        imagedestroy($image);
+
+        // Timpa path dan mime untuk proses upload
+        $tmpFilePath = $compressedPath;
+        $fileName = str_replace('.' . $fileExt, '.jpg', $fileName);
+        $finalMimeType = 'image/jpeg';
+    }
+}
+// ----------------------------------------
+
+$uploadResult = sheets_upload_file_to_drive($tmpFilePath, $fileName, $finalMimeType);
 
                 if (($uploadResult['success'] ?? false) && !empty($uploadResult['fileUrl'])) {
                     $fileUrl = $uploadResult['fileUrl'];
@@ -248,7 +296,7 @@ $csrf_token = ensure_csrf_token();
     <nav class="navbar navbar-dark navbar-custom py-3 shadow-sm">
         <div class="container d-flex justify-content-between align-items-center flex-wrap gap-2">
             <span class="navbar-brand mb-0 d-flex align-items-center" style="font-size:15px;">
-                <img src="assets/Logo_Tapak_Suci_Galunggung.jpeg" alt="Logo" class="rounded-circle me-2">
+                <img src="data:image/jpeg;base64,<?= base64_encode(file_get_contents(__DIR__ . '/assets/Logo_Tapak_Suci_Galunggung.jpeg')); ?>" alt="Logo" class="rounded-circle me-2" style="width: 32px; height: 32px; object-fit: cover;">
                 KARTU SPP DIGITAL SISWA
             </span>
             <?php if ($isAdmin): ?>
