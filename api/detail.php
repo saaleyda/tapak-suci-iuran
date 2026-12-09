@@ -404,9 +404,6 @@ $csrf_token = ensure_csrf_token();
                                 <option value="40000">Rp 40.000</option>
                                 <option value="50000">Rp 50.000</option>
                                 <option value="60000">Rp 60.000</option>
-                                <option value="10000">Rp 10.000 (Ikhlas)</option>
-                                <option value="20000">Rp 20.000 (Ikhlas)</option>
-                                <option value="30000">Rp 30.000 (Ikhlas)</option>
                             </select>
                         </div>
 
