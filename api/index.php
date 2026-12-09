@@ -1,8 +1,6 @@
 <?php
 // ==============================================================================
 // INDEX.PHP - Dashboard Admin SPP Tapak Suci Galunggung
-// UI: grid 12 bulan (sama seperti asli)
-// Backend: security.php + fix double-pay, dead code, double-escape, filter bulan
 // ==============================================================================
 date_default_timezone_set('Asia/Jakarta');
 
@@ -15,7 +13,7 @@ header("X-Frame-Options: DENY");
 require_once __DIR__ . '/security.php';
 require_once __DIR__ . '/google-sheets-client.php';
 
-require_admin(); // fix #16: auth via signed cookie, tidak bisa dipalsukan
+require_admin(); // fix #16
 
 $csrf_token = ensure_csrf_token();
 $message = get_flash();
@@ -44,7 +42,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // ---------- TAMBAH SISWA ----------
     if ($action === 'add_siswa') {
-        // fix #48: pakai clean_raw, BUKAN htmlspecialchars (biar tidak double-escape)
         $nama_siswa = clean_raw($_POST['nama_siswa'] ?? '');
         if (!empty($nama_siswa)) {
             $siswa_raw = sheets_read('Master_siswa');
@@ -68,7 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // ---------- EDIT SISWA ----------
     if ($action === 'edit_siswa') {
         $old_id = clean_raw($_POST['old_id'] ?? '');
-        $new_nama = clean_raw($_POST['nama_siswa'] ?? '');        // fix #48
+        $new_nama = clean_raw($_POST['nama_siswa'] ?? '');
         $new_status = clean_raw($_POST['status_siswa'] ?? 'Aktif');
         if (!empty($old_id) && !empty($new_nama)) {
             $siswa_raw = sheets_read('Master_siswa');
@@ -107,7 +104,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
     }
 
-    // ---------- BAYAR MULTI BULAN ----------
+    // ---------- BAYAR MULTI BULAN (MODAL ADMIN) ----------
     if ($action === 'bayar_multi_bulan') {
         $id_siswa = clean_raw($_POST['siswa_id'] ?? '');
         $metode = clean_raw($_POST['metode'] ?? 'TUNAI');
@@ -116,7 +113,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $total_nominal = (int)($_POST['total_nominal'] ?? 0);
         $timestamp = date('Y-m-d H:i:s');
 
-        if (!empty($id_siswa) && !empty($bulan_terpilih) && is_array($bulan_terpilih) && count($bulan_terpilih) > 0 && $total_nominal > 0) {
+        // --- LOGIKA UPLOAD BUKTI ADMIN (Base64) ---
+        $fileUrl = '';
+        if (isset($_FILES['bukti_admin']) && $_FILES['bukti_admin']['error'] === UPLOAD_ERR_OK) {
+            $file = $_FILES['bukti_admin'];
+            $fileExt = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+            
+            // Batasi ukuran 1MB untuk Base64
+            if ($file['size'] <= 1 * 1024 * 1024) { 
+                $fileName = 'bukti_admin_' . $id_siswa . '_' . date('YmdHis') . '.' . $fileExt;
+                $uploadResult = sheets_upload_file_to_drive($file['tmp_name'], $fileName, $file['type']);
+                if (!empty($uploadResult['fileUrl'])) {
+                    $fileUrl = $uploadResult['fileUrl'];
+                }
+            } else {
+                set_flash('Gagal: Ukuran file bukti maksimal 1MB. Silakan kompres terlebih dahulu.');
+                redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
+            }
+        }
+
+        if (!empty($id_siswa) && !empty($bulan_terpilih) && is_array($bulan_terpilih) && count($bulan_terpilih) > 0) {
             // fix #25: baca transaksi existing untuk skip duplikat
             $existing = [];
             $tx_raw = sheets_read('Transaksi_luran');
@@ -136,14 +152,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!in_array($bln, $list_bulan, true)) continue;
                 $nom = isset($nominal_per_bulan[$bln]) ? (int)$nominal_per_bulan[$bln] : 0;
                 if ($nom <= 0) continue;
-                if (isset($existing[$bln])) { $dilewati++; continue; }   // fix #25
-                sheets_append('Transaksi_luran', [$id_siswa, $bln, $tahun_aktif, $nom, $timestamp, $metode, '']);
+                if (isset($existing[$bln])) { $dilewati++; continue; }
+                
+                // Simpan transaksi beserta URL bukti
+                sheets_append('Transaksi_luran', [$id_siswa, $bln, $tahun_aktif, $nom, $timestamp, $metode, $fileUrl]);
                 $disimpan++;
                 $sum_valid += $nom;
             }
 
             if ($disimpan > 0) {
-                // fix #45: pakai $sum_valid (dari server), bukan $total_nominal (dari client)
                 $msg = "Pembayaran $disimpan bulan untuk siswa #$id_siswa ($metode) berhasil dicatat. Total: Rp " . number_format($sum_valid, 0, ',', '.');
                 if ($dilewati > 0) $msg .= " ($dilewati bulan dilewati karena sudah lunas)";
                 set_flash($msg);
@@ -158,8 +175,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         rotate_csrf_token();
         redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
     }
-
-    // fix #26: quick_bayar dead code dihapus (tidak ada form yang pakai)
 
     rotate_csrf_token();
     redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
@@ -220,7 +235,6 @@ if (!empty($transaksi_raw)) {
                 if ($nom === 50000) $rekap_bulan_pilihan['50k'] += $nom;
                 if ($nom === 60000) $rekap_bulan_pilihan['60k'] += $nom;
             }
-            // fix #30: $akumulasi_nominal dead code dihapus
         }
     }
 }
@@ -233,7 +247,7 @@ if (!empty($transaksi_raw)) {
     <title>Dashboard Admin - SPP Tapak Suci</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link rel="icon" type="image/jpeg" href="assets/Logo_Tapak_Suci_Galunggung.jpeg">
+    <link rel="icon" type="image/jpeg" href="data:image/jpeg;base64,<?= base64_encode(file_get_contents(__DIR__ . '/assets/Logo_Tapak_Suci_Galunggung.jpeg')); ?>">
     <style>
         :root {
             --primary-dark:#8B0000; --primary-light:#a00000; --accent-gold:#FFD700;
@@ -283,7 +297,6 @@ if (!empty($transaksi_raw)) {
         .alert-info-custom { background:#d1ecf1; color:#055160; border-left:4px solid var(--info); }
         .footer-text { color:var(--text-muted); font-size:.8rem; text-align:center;
             padding:1rem; margin-top:2rem; }
-        /* fix #47: CSS .total-info yang hilang */
         .total-info { background:linear-gradient(135deg,#e3f2fd,#bbdefb); border:1px solid #90caf9;
             border-radius:12px; padding:1.25rem; text-align:center; }
         .total-info .total-label { font-size:.8rem; color:#1565c0; font-weight:700;
@@ -304,7 +317,7 @@ if (!empty($transaksi_raw)) {
     <nav class="navbar navbar-dark navbar-custom py-3 shadow-sm">
         <div class="container-fluid px-4 d-flex flex-wrap gap-2 align-items-center">
             <span class="navbar-brand mb-0 d-flex align-items-center" style="font-size:16px;">
-                <img src="assets/Logo_Tapak_Suci_Galunggung.jpeg" alt="Logo" class="rounded-circle me-2">
+                <img src="data:image/jpeg;base64,<?= base64_encode(file_get_contents(__DIR__ . '/assets/Logo_Tapak_Suci_Galunggung.jpeg')); ?>" alt="Logo" class="rounded-circle me-2">
                 SPP TAPAK SUCI GALUNGGUNG
             </span>
             <div class="d-flex gap-2 flex-wrap ms-auto">
@@ -368,7 +381,7 @@ if (!empty($transaksi_raw)) {
             </div>
         </div>
 
-        <!-- ===================== SEARCH + FILTER BULAN (fix #49) ===================== -->
+        <!-- ===================== SEARCH + FILTER ===================== -->
         <div class="row mb-3 g-2">
             <div class="col-12 col-md-5">
                 <div class="input-group search-box">
@@ -390,7 +403,7 @@ if (!empty($transaksi_raw)) {
             </div>
         </div>
 
-        <!-- ===================== TABEL GRID 12 BULAN ===================== -->
+        <!-- ===================== TABEL ===================== -->
         <div class="card card-admin bg-white">
             <div class="card-header-admin"><h6><i class="bi bi-table me-2"></i>Data Induk Siswa</h6></div>
             <div class="card-body-admin p-0">
@@ -558,11 +571,10 @@ if (!empty($transaksi_raw)) {
         <!-- Bayar Multi Bulan -->
         <div class="modal fade" id="modalBayarMulti" tabindex="-1" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered modal-lg">
-                <form class="modal-content border-0 rounded-4 shadow" id="formBayarMulti" method="POST" action="">
+                <form class="modal-content border-0 rounded-4 shadow" id="formBayarMulti" method="POST" action="" enctype="multipart/form-data">
                     <input type="hidden" name="action" value="bayar_multi_bulan">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token); ?>">
                     <input type="hidden" name="siswa_id" id="bmSiswaId">
-                    <!-- fix #45: HANYA SATU total_nominal -->
                     <input type="hidden" name="total_nominal" id="bmTotalNominalInput" value="0">
                     <div class="modal-header bg-success text-white rounded-top-4">
                         <h5 class="modal-title fw-bold"><i class="bi bi-cash-coin me-2"></i>Pembayaran Multi-Bulan</h5>
@@ -579,17 +591,18 @@ if (!empty($transaksi_raw)) {
                                 <input type="text" id="bmSiswaNamaDisplay" class="form-control" readonly>
                             </div>
                         </div>
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold">Metode Pembayaran</label>
-                            <div class="d-flex gap-3">
-                                <div class="form-check form-check-inline">
-                                    <input class="form-check-input" type="radio" name="metode" id="bmMetodeQRIS" value="QRIS" checked>
-                                    <label class="form-check-label fw-semibold" for="bmMetodeQRIS"><i class="bi bi-qr-code me-1"></i> QRIS</label>
-                                </div>
-                                <div class="form-check form-check-inline">
-                                    <input class="form-check-input" type="radio" name="metode" id="bmMetodeTUNAI" value="TUNAI">
-                                    <label class="form-check-label fw-semibold" for="bmMetodeTUNAI"><i class="bi bi-cash me-1"></i> TUNAI</label>
-                                </div>
+                        <div class="row mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Metode Pembayaran</label>
+                                <select name="metode" class="form-select form-control">
+                                    <option value="TUNAI">TUNAI</option>
+                                    <option value="QRIS">QRIS / TRANSFER</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Upload Bukti (Opsional)</label>
+                                <input type="file" name="bukti_admin" class="form-control" accept="image/*,.pdf">
+                                <small class="text-muted" style="font-size:0.75rem;">*Bisa diisi jika siswa bayar via QRIS</small>
                             </div>
                         </div>
                         <div class="mb-3">
@@ -731,7 +744,11 @@ if (!empty($transaksi_raw)) {
                     <td class="text-center">${i++}</td>
                     <td>${bulan}</td>
                     <td class="text-end">
-                        <input type="number" name="nominal_per_bulan[${bulan}]" value="${nominal}" class="form-control form-control-sm text-end bmNominalInput" data-bulan="${bulan}" min="0">
+                        <select class="form-select form-select-sm bmNominalSelect" data-bulan="${bulan}" style="max-width: 150px; margin-left: auto;">
+                            <option value="40000" ${nominal === 40000 ? 'selected' : ''}>Rp 40.000</option>
+                            <option value="50000" ${nominal === 50000 ? 'selected' : ''}>Rp 50.000</option>
+                            <option value="60000" ${nominal === 60000 ? 'selected' : ''}>Rp 60.000</option>
+                        </select>
                     </td>
                     <td class="text-center">
                         <button type="button" class="btn btn-sm btn-danger bmRemoveRow" data-bulan="${bulan}"><i class="bi bi-trash"></i></button>
@@ -742,11 +759,10 @@ if (!empty($transaksi_raw)) {
             bmTotalDisplay.textContent = 'Rp ' + total.toLocaleString('id-ID');
             bmTotalInput.value = total;
 
-            document.querySelectorAll('.bmNominalInput').forEach(inp => {
-                inp.addEventListener('change', function() {
+            document.querySelectorAll('.bmNominalSelect').forEach(sel => {
+                sel.addEventListener('change', function() {
                     const bln = this.getAttribute('data-bulan');
-                    const val = parseInt(this.value) || 0;
-                    selectedRows[bln] = val;
+                    selectedRows[bln] = parseInt(this.value) || 0;
                     updateNominalTable();
                 });
             });
