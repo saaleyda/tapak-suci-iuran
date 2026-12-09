@@ -10,7 +10,7 @@ $script_url = getenv('GOOGLE_SCRIPT_URL') ?: ($_ENV['GOOGLE_SCRIPT_URL'] ?? null
 define('WEB_APP_URL', $script_url);
 
 // ==============================================================================
-// TRANSIENT CACHE BERBASIS FILE (/tmp) - 45 DETIK
+// TRANSIENT CACHE BERBASIS FILE (/tmp) - 300 DETIK
 // ==============================================================================
 if (!defined('SHEETS_CACHE_TTL')) {
     define('SHEETS_CACHE_TTL', 300); // detik
@@ -46,13 +46,12 @@ function sheets_cache_clear($range = null) {
 }
 
 /**
- * Fungsi untuk membaca data dari sheet (dengan transient file cache 45 detik)
- * Mengembalikan array 2D ([[header], [row1], ...]) atau [] jika gagal/kosong.
+ * Fungsi untuk membaca data dari sheet.
  */
 function sheets_read($range) {
     $cache_file = sheets_cache_file($range);
 
-    // 1. Coba baca dari transient cache jika masih segar (< 45 detik)
+    // 1. Coba baca dari transient cache jika masih segar
     if (is_file($cache_file)) {
         $age = time() - (int)@filemtime($cache_file);
         if ($age >= 0 && $age < SHEETS_CACHE_TTL) {
@@ -105,9 +104,6 @@ function sheets_read($range) {
 
 /**
  * Fungsi untuk Tambah, Ubah, Hapus Data di Google Sheets.
- * $action: 'append' | 'update' | 'delete'
- * $keyId: ID kolom pertama untuk update/delete
- * Mengembalikan response JSON dari Apps Script (decode assoc) atau [].
  */
 function sheets_append($range, $data, $action = 'append', $keyId = null) {
     $payload = json_encode([
@@ -148,27 +144,14 @@ function sheets_append($range, $data, $action = 'append', $keyId = null) {
 // ==============================================================================
  */
 
-/**
- * Baca antrean verifikasi bukti transfer dari sheet Verifikasi_bukti.
- * Mengembalikan array 2D atau [].
- */
 function sheets_read_verification() {
     return sheets_read('Verifikasi_bukti');
 }
 
-/**
- * Tambah permintaan verifikasi bukti ke antrean.
- * $data: [id_verifikasi, id_siswa, nama_siswa, bulan, tahun, nominal, metode,
- *         file_bukti_url, status, waktu_request, waktu_proses, admin_proses]
- */
 function sheets_append_verification($data) {
     return sheets_append('Verifikasi_bukti', $data, 'append');
 }
 
-/**
- * Update status verifikasi (Disetujui / Ditolak) di sheet Verifikasi_bukti.
- * Mencari baris berdasarkan id_verifikasi di kolom pertama.
- */
 function sheets_update_verification($idVerifikasi, $status, $adminProses = null, $waktuProses = null) {
     $rows = sheets_read('Verifikasi_bukti');
     if (empty($rows)) {
@@ -177,9 +160,9 @@ function sheets_update_verification($idVerifikasi, $status, $adminProses = null,
 
     $rowIndex = null;
     foreach ($rows as $i => $row) {
-        if ($i === 0) continue; // skip header
+        if ($i === 0) continue;
         if (isset($row[0]) && trim($row[0]) === $idVerifikasi) {
-            $rowIndex = $i; // 0-based index including header
+            $rowIndex = $i;
             break;
         }
     }
@@ -188,56 +171,40 @@ function sheets_update_verification($idVerifikasi, $status, $adminProses = null,
         return ['error' => 'ID verifikasi tidak ditemukan'];
     }
 
-    // Apps Script 'update' action expects keyId + values for the row to replace
-    // We need to fetch full row, update fields, then send back.
     $fullRow = isset($rows[$rowIndex]) ? $rows[$rowIndex] : [];
-    // Ensure enough columns (12)
     while (count($fullRow) < 12) { $fullRow[] = ''; }
 
-    $fullRow[8] = $status;           // status (kolom index 8)
-    if ($adminProses !== null) { $fullRow[10] = $adminProses; } // admin_proses (index 10)
-    if ($waktuProses !== null)  { $fullRow[11] = $waktuProses; } // waktu_proses (index 11)
+    $fullRow[8] = $status;
+    if ($adminProses !== null) { $fullRow[10] = $adminProses; }
+    if ($waktuProses !== null)  { $fullRow[11] = $waktuProses; }
 
     return sheets_append('Verifikasi_bukti', $fullRow, 'update', $idVerifikasi);
 }
 
+/**
+ * ==============================================================================
+// FUNGSI UPLOAD: Mengubah file menjadi Base64 (TANPA GOOGLE DRIVE)
+// ==============================================================================
+ */
 function sheets_upload_file_to_drive($filePath, $fileName, $mimeType = 'application/octet-stream') {
     if (!is_file($filePath)) {
         return ['success' => false, 'error' => 'File tidak ditemukan'];
     }
 
+    // Batasi ukuran file maksimal 1MB agar aman untuk Google Sheets
     $fileSize = @filesize($filePath);
-    if ($fileSize === false || $fileSize <= 0 || $fileSize > 5 * 1024 * 1024) {
-        return ['success' => false, 'error' => 'Ukuran file tidak valid / lebih dari 5MB'];
+    if ($fileSize === false || $fileSize <= 0 || $fileSize > 1 * 1024 * 1024) {
+        return ['success' => false, 'error' => 'Ukuran file maksimal 1MB. Mohon kompres foto Anda terlebih dahulu.'];
     }
 
-    // Ubah file menjadi Base64
+    // Ubah file menjadi Base64 (teks)
     $fileContent = file_get_contents($filePath);
     $base64Data = base64_encode($fileContent);
 
-    $payload = json_encode([
-        'action' => 'upload_drive_base64',
-        'file_name' => $fileName,
-        'mime_type' => $mimeType,
-        'file_data' => $base64Data
-    ]);
-
-    $ch = curl_init(WEB_APP_URL);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_POST, true);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 60);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-
-    $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-
-    $result = json_decode($response, true);
-    if (!is_array($result)) {
-        return ['success' => false, 'error' => 'Respons Apps Script tidak valid (HTTP ' . $httpCode . ')'];
-    }
-
-    return $result;
+    // Kembalikan sebagai Data URL yang bisa langsung dibuka di browser
+    return [
+        'success' => true,
+        'fileUrl' => 'data:' . $mimeType . ';base64,' . $base64Data
+    ];
 }
+?>
