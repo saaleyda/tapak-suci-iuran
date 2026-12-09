@@ -109,7 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'wali_
     <title>Login - SPP Tapak Suci Galunggung</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link rel="icon" type="image/jpeg" href="assets/Logo_Tapak_Suci_Galunggung.jpeg">
+    <link rel="icon" type="image/jpeg" href="data:image/jpeg;base64,<?= base64_encode(file_get_contents(__DIR__ . '/assets/Logo_Tapak_Suci_Galunggung.jpeg')); ?>">
     <style>
         :root { 
             --primary-dark: #7a0000; 
@@ -315,7 +315,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'wali_
 <body>
     <div class="login-card">
         <div class="login-header">
-            <img src="assets/Logo_Tapak_Suci_Galunggung.jpeg" alt="Logo">
+            <img src="data:image/jpeg;base64,<?= base64_encode(file_get_contents(__DIR__ . '/assets/Logo_Tapak_Suci_Galunggung.jpeg')); ?>" alt="Logo">
             <h2>SPP Tapak Suci</h2>
             <p>Sistem Pencatatan Iuran Siswa</p>
         </div>
