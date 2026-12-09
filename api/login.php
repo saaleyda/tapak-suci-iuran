@@ -384,7 +384,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'wali_
             <!-- Admin Login -->
             <div id="adminLoginForm" class="tab-section <?= $active_tab === 'admin' ? 'active' : ''; ?>">
                 <div class="section-title">
-                    <i class="bi bi-shield-lock-fill text-danger"></i> Mode Administrator
+                    <i class="bi bi-shield-lock-fill text-danger"></i> Masuk Sistem Utama
                 </div>
                 <form method="POST" action="">
                     <input type="hidden" name="action" value="admin_login">
@@ -412,8 +412,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'wali_
                     
                     <div class="d-grid gap-2">
                         <button type="submit" class="btn btn-login"><i class="bi bi-box-arrow-in-right me-1"></i> Masuk Sistem Utama</button>
-                        <button type="button" id="btnCancelAdmin" class="btn btn-secondary-outline"><i class="bi bi-arrow-left me-1"></i> Kembali ke Pencarian</button>
-                    </div>
                 </form>
 
                 <div class="switch-tab">

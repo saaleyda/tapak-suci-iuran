@@ -371,7 +371,8 @@ $csrf_token = ensure_csrf_token();
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token); ?>">
 
                     <div class="row g-3">
-                        <div class="col-12 col-md-7">
+                        <!-- Pilih Bulan -->
+                        <div class="col-12">
                             <label class="form-label">Pilih Bulan Iuran</label>
                             <div class="bulan-grid">
                                 <?php foreach ($list_bulan as $idx => $b):
@@ -394,24 +395,40 @@ $csrf_token = ensure_csrf_token();
                                 <?php endforeach; ?>
                             </div>
                         </div>
-                        <div class="col-12 col-md-3">
+
+                        <!-- Pilih Nominal (Dropdown) -->
+                        <div class="col-12 col-md-6">
                             <label class="form-label">Nominal / Bulan (Rp)</label>
-                            <input type="number" name="nominal_per_bulan" class="form-control" placeholder="40000" min="0" step="1000" required>
+                            <select name="nominal_per_bulan" class="form-select form-control" required>
+                                <option value="">-- Pilih Nominal --</option>
+                                <option value="40000">Rp 40.000</option>
+                                <option value="50000">Rp 50.000</option>
+                                <option value="60000">Rp 60.000</option>
+                                <option value="10000">Rp 10.000 (Ikhlas)</option>
+                                <option value="20000">Rp 20.000 (Ikhlas)</option>
+                                <option value="30000">Rp 30.000 (Ikhlas)</option>
+                            </select>
                         </div>
-                        <div class="col-12 col-md-2 d-flex align-items-end">
-                            <button type="submit" class="btn btn-primary w-100 fw-semibold"><i class="bi bi-cloud-arrow-up me-1"></i> Upload</button>
+
+                        <!-- File Bukti -->
+                        <div class="col-12 col-md-6">
+                            <label class="form-label">File Bukti (JPG/PNG/WEBP/PDF, max 5MB)</label>
+                            <input type="file" name="bukti_file" class="form-control" accept=".jpg,.jpeg,.png,.webp,.pdf" required>
                         </div>
-                    </div>
 
-                    <div class="total-info">
-                        <div class="total-label">Total Pembayaran</div>
-                        <div class="total-value" id="totalNominalDisplay">Rp 0</div>
-                        <div style="font-size:.75rem;color:#1565c0;">untuk <span id="bulanCountDisplay">0</span> bulan</div>
-                    </div>
+                        <!-- Total Info -->
+                        <div class="col-12">
+                            <div class="total-info">
+                                <div class="total-label">Total Pembayaran</div>
+                                <div class="total-value" id="totalNominalDisplay">Rp 0</div>
+                                <div style="font-size:.75rem;color:#1565c0;">untuk <span id="bulanCountDisplay">0</span> bulan</div>
+                            </div>
+                        </div>
 
-                    <div class="mt-3">
-                        <label class="form-label">File Bukti (JPG/PNG/WEBP/PDF, max 5MB)</label>
-                        <input type="file" name="bukti_file" class="form-control" accept=".jpg,.jpeg,.png,.webp,.pdf" required>
+                        <!-- Tombol Upload -->
+                        <div class="col-12">
+                            <button type="submit" class="btn btn-primary w-100 fw-semibold py-2"><i class="bi bi-cloud-arrow-up me-1"></i> Kirim Bukti Transfer</button>
+                        </div>
                     </div>
 
                     <div class="alert alert-info-custom mt-3">
@@ -492,7 +509,7 @@ $csrf_token = ensure_csrf_token();
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script>
         const bulanChecks = document.querySelectorAll('.bulanCheck');
-        const nominalInput = document.querySelector('input[name="nominal_per_bulan"]');
+        const nominalInput = document.querySelector('select[name="nominal_per_bulan"]'); // Ubah ke select
         const totalDisplay = document.getElementById('totalNominalDisplay');
         const countDisplay = document.getElementById('bulanCountDisplay');
 
@@ -505,7 +522,7 @@ $csrf_token = ensure_csrf_token();
             totalDisplay.textContent = 'Rp ' + total.toLocaleString('id-ID');
         }
         bulanChecks.forEach(cb => cb.addEventListener('change', hitungTotal));
-        nominalInput.addEventListener('input', hitungTotal);
+        nominalInput.addEventListener('change', hitungTotal); // Ubah ke 'change'
     </script>
 </body>
-</html>v
+</html>

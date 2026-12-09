@@ -281,25 +281,16 @@ if (!empty($verif_raw)) {
                                                 <span class="status-badge-sm st-ditolak">Ditolak</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td class="text-center">
+                                        <                                        <td class="text-center">
                                             <?php if ($v['status'] === 'Menunggu'): ?>
-                                                <button type="button" class="btn btn-sm btn-success btn-approve me-1"
-                                                    data-id="<?= htmlspecialchars($v['id_verif']); ?>"
-                                                    data-siswa="<?= htmlspecialchars($v['id_siswa']); ?>"
-                                                    data-nama="<?= htmlspecialchars($v['nama_siswa']); ?>"
-                                                    data-bulan="<?= htmlspecialchars($v['bulan']); ?>"
-                                                    data-tahun="<?= htmlspecialchars($v['tahun']); ?>"
-                                                    data-nominal="<?= $v['nominal']; ?>"
-                                                    data-metode="<?= htmlspecialchars($v['metode']); ?>"
-                                                    data-file="<?= htmlspecialchars($v['file_url']); ?>"
-                                                    data-bs-toggle="modal" data-bs-target="#modalApprove">
-                                                    <i class="bi bi-check-circle me-1"></i>ACC
-                                                </button>
-                                                <button type="button" class="btn btn-sm btn-danger btn-reject"
-                                                    data-id="<?= htmlspecialchars($v['id_verif']); ?>"
-                                                    data-bs-toggle="modal" data-bs-target="#modalReject">
-                                                    <i class="bi bi-x-circle me-1"></i>Tolak
-                                                </button>
+                                                <div class="d-flex justify-content-center gap-2">
+                                                    <button type="button" class="btn btn-sm btn-success btn-approve" ...>
+                                                        <i class="bi bi-check-circle me-1"></i>ACC
+                                                    </button>
+                                                    <button type="button" class="btn btn-sm btn-danger btn-reject" ...>
+                                                        <i class="bi bi-x-circle me-1"></i>Tolak
+                                                    </button>
+                                                </div>
                                             <?php else: ?>
                                                 <span class="text-muted small"><?= htmlspecialchars($v['status']); ?></span>
                                             <?php endif; ?>
