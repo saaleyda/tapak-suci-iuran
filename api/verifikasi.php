@@ -147,7 +147,7 @@ if (!empty($verif_raw)) {
     <title>Verifikasi Bukti Transfer - Tapak Suci</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link rel="icon" type="image/jpeg" href="assets/Logo_Tapak_Suci_Galunggung.jpeg">
+    <link rel="icon" type="image/jpeg" href="data:image/jpeg;base64,<?= base64_encode(file_get_contents(__DIR__ . '/assets/Logo_Tapak_Suci_Galunggung.jpeg')); ?>">
     <style>
         :root {
             --primary-dark:#8B0000; --primary-light:#a00000; --accent-gold:#FFD700;
@@ -262,7 +262,12 @@ if (!empty($verif_raw)) {
                                         </td>
                                         <td class="text-center">
                                             <?php if (!empty($v['file_url'])): ?>
-                                                <a href="<?= htmlspecialchars($v['file_url']); ?>" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary"><i class="bi bi-file-earmark-image me-1"></i> Lihat</a>
+                                                <button type="button" class="btn btn-sm btn-outline-primary btn-lihat-bukti" 
+                                                    data-img="<?= htmlspecialchars($v['file_url']); ?>" 
+                                                    data-bs-toggle="modal" 
+                                                    data-bs-target="#modalBukti">
+                                                    <i class="bi bi-file-earmark-image me-1"></i> Lihat
+                                                </button>
                                             <?php else: ?>
                                                 <span class="text-muted small">-</span>
                                             <?php endif; ?>
@@ -309,6 +314,22 @@ if (!empty($verif_raw)) {
         </div>
 
         <p class="footer-text">Sistem Pencatatan Otomatis Real-time Terintegrasi Core Cloud Sheets</p>
+    </div>
+
+    <!-- Modal Lihat Bukti -->
+    <div class="modal fade" id="modalBukti" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content border-0 rounded-4 shadow">
+                <div class="modal-header bg-dark text-white rounded-top-4">
+                    <h5 class="modal-title fw-bold"><i class="bi bi-image me-2"></i>Bukti Transfer</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
+                </div>
+                <div class="modal-body text-center p-3" style="background-color:#f8f9fa;">
+                    <!-- Tag img akan diisi oleh JavaScript -->
+                    <img id="imgBukti" src="" alt="Bukti Transfer" class="img-fluid rounded" style="max-height: 70vh; object-fit: contain;">
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Modal Approve -->
@@ -413,7 +434,7 @@ if (!empty($verif_raw)) {
                 const file = this.getAttribute('data-file');
                 const buktiEl = document.getElementById('vaDisplayBukti');
                 if (file) {
-                    buktiEl.innerHTML = '<a href="' + file + '" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary"><i class="bi bi-file-earmark-image me-1"></i> Lihat Bukti</a>';
+                    buktiEl.innerHTML = '<button type="button" class="btn btn-sm btn-outline-primary btn-lihat-bukti" data-img="' + file + '" data-bs-toggle="modal" data-bs-target="#modalBukti"><i class="bi bi-file-earmark-image me-1"></i> Lihat Bukti</button>';
                 } else {
                     buktiEl.innerHTML = '<span class="text-muted small">Tidak ada file</span>';
                 }
@@ -424,6 +445,14 @@ if (!empty($verif_raw)) {
             btn.addEventListener('click', function() {
                 document.getElementById('vrIdVerifikasi').value = this.getAttribute('data-id');
             });
+        });
+
+        // Fitur Modal Lihat Bukti (Termasuk yang di dalam Modal Approve)
+        document.addEventListener('click', function(e) {
+            if (e.target && e.target.closest('.btn-lihat-bukti')) {
+                const imgSrc = e.target.closest('.btn-lihat-bukti').getAttribute('data-img');
+                document.getElementById('imgBukti').src = imgSrc;
+            }
         });
 
         // Cleanup modal backdrop
