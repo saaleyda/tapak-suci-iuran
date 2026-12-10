@@ -13,7 +13,7 @@ header("X-Frame-Options: DENY");
 require_once __DIR__ . '/security.php';
 require_once __DIR__ . '/google-sheets-client.php';
 
-require_admin(); // fix #16
+require_admin();
 
 $csrf_token = ensure_csrf_token();
 $message = get_flash();
@@ -22,7 +22,6 @@ $list_bulan = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus
 $bulan_angka = (int)date('m');
 $bulan_default = $list_bulan[$bulan_angka - 1];
 
-// fix #50: validasi filter_bulan terhadap list
 $bulan_pilihan = clean_raw($_GET['filter_bulan'] ?? $bulan_default);
 if (!in_array($bulan_pilihan, $list_bulan, true)) {
     $bulan_pilihan = $bulan_default;
@@ -93,12 +92,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
     }
 
-    // ---------- HAPUS SISWA ----------
+    // ---------- ARSIPKAN SISWA (SOFT DELETE) ----------
     if ($action === 'delete_siswa') {
-        $id_hapus = clean_raw($_POST['no_siswa'] ?? '');
-        if (!empty($id_hapus)) {
-            sheets_append('Master_siswa', [], 'delete', $id_hapus);
-            set_flash("Siswa ID #$id_hapus berhasil dihapus permanen dari sistem.");
+        $id_arsip = clean_raw($_POST['no_siswa'] ?? '');
+        if (!empty($id_arsip)) {
+            $siswa_raw = sheets_read('Master_siswa');
+            $archived = false;
+            if (!empty($siswa_raw)) {
+                foreach ($siswa_raw as $i => $row) {
+                    if ($i === 0 || empty($row[0])) continue;
+                    if (trim($row[0]) === $id_arsip) {
+                        $fullRow = [
+                            trim($row[0]),
+                            trim($row[1] ?? '-'),
+                            'Arsip',
+                            trim($row[3] ?? date('Y-m-d H:i:s'))
+                        ];
+                        while (count($fullRow) < 4) $fullRow[] = '';
+                        sheets_append('Master_siswa', $fullRow, 'update', $id_arsip);
+                        $archived = true;
+                        break;
+                    }
+                }
+            }
+            set_flash($archived
+                ? "Siswa ID #$id_arsip diarsipkan (status Arsip). ID tidak dipakai ulang & riwayat transaksi tetap aman."
+                : "Siswa ID #$id_arsip tidak ditemukan."
+            );
         }
         rotate_csrf_token();
         redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
@@ -106,21 +126,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // ---------- BAYAR MULTI BULAN (MODAL ADMIN) ----------
     if ($action === 'bayar_multi_bulan') {
-        $id_siswa = clean_raw($_POST['siswa_id'] ?? '');
-        $metode = clean_raw($_POST['metode'] ?? 'TUNAI');
-        $bulan_terpilih = $_POST['bulan'] ?? [];
+        $id_siswa = clean_raw($_POST['siswa_id'] ?? $_POST['no_siswa'] ?? '');
+        $metode = strtoupper(clean_raw($_POST['metode'] ?? 'TUNAI'));
+        if (!in_array($metode, ['QRIS', 'TUNAI'], true)) {
+            $metode = 'TUNAI';
+        }
+
+        // --- PERBAIKAN LOGIKA PEMBACAAN BULAN ---
+        $raw_bulan = $_POST['bulan'] ?? [];
+        $bulan_terpilih = [];
+        
+        // Karena di HTML form menggunakan <input type="checkbox" name="bulan[]" value="NamaBulan">
+        // Maka data yang masuk adalah array biasa: ['November', 'Desember']
+        if (is_array($raw_bulan)) {
+            foreach ($raw_bulan as $v) {
+                if (is_string($v) && in_array(trim($v), $list_bulan, true)) {
+                    $bulan_terpilih[] = trim($v);
+                }
+            }
+        }
+        
+        $bulan_terpilih = array_values(array_unique($bulan_terpilih));
+        // -----------------------------------------
+
         $nominal_per_bulan = $_POST['nominal_per_bulan'] ?? [];
-        $total_nominal = (int)($_POST['total_nominal'] ?? 0);
+        $nominal_default = 40000;
         $timestamp = date('Y-m-d H:i:s');
 
-        // --- LOGIKA UPLOAD BUKTI ADMIN (Base64) ---
+        // --- LOGIKA UPLOAD BUKTI ADMIN ---
         $fileUrl = '';
         if (isset($_FILES['bukti_admin']) && $_FILES['bukti_admin']['error'] === UPLOAD_ERR_OK) {
             $file = $_FILES['bukti_admin'];
             $fileExt = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-            
-            // Batasi ukuran 1MB untuk Base64
-            if ($file['size'] <= 1 * 1024 * 1024) { 
+
+            if ($file['size'] <= 1 * 1024 * 1024) {
                 $fileName = 'bukti_admin_' . $id_siswa . '_' . date('YmdHis') . '.' . $fileExt;
                 $uploadResult = sheets_upload_file_to_drive($file['tmp_name'], $fileName, $file['type']);
                 if (!empty($uploadResult['fileUrl'])) {
@@ -128,12 +167,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } else {
                 set_flash('Gagal: Ukuran file bukti maksimal 1MB. Silakan kompres terlebih dahulu.');
+                rotate_csrf_token();
                 redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
             }
         }
 
-        if (!empty($id_siswa) && !empty($bulan_terpilih) && is_array($bulan_terpilih) && count($bulan_terpilih) > 0) {
-            // fix #25: baca transaksi existing untuk skip duplikat
+        if (!empty($id_siswa) && !empty($bulan_terpilih)) {
             $existing = [];
             $tx_raw = sheets_read('Transaksi_luran');
             if (!empty($tx_raw)) {
@@ -148,13 +187,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $disimpan = 0;
             $dilewati = 0;
             $sum_valid = 0;
-            foreach ($bulan_terpilih as $bln) {
+
+            foreach ($bulan_terpilih as $idxBln => $bln) {
                 if (!in_array($bln, $list_bulan, true)) continue;
-                $nom = isset($nominal_per_bulan[$bln]) ? (int)$nominal_per_bulan[$bln] : 0;
-                if ($nom <= 0) continue;
-                if (isset($existing[$bln])) { $dilewati++; continue; }
+                if (isset($existing[$bln])) {
+                    $dilewati++;
+                    continue;
+                }
+
+                // --- PERBAIKAN LOGIKA PEMBACAAN NOMINAL ---
+                $nom = $nominal_default;
                 
-                // Simpan transaksi beserta URL bukti
+                // Cek apakah nominal dikirim dalam bentuk array (contoh: nominal_per_bulan['November'] = 50000)
+                if (is_array($nominal_per_bulan) && isset($nominal_per_bulan[$bln])) {
+                    $nom_input = (int)$nominal_per_bulan[$bln];
+                    if ($nom_input > 0) {
+                        $nom = $nom_input;
+                    }
+                } elseif (!is_array($nominal_per_bulan) && (int)$nominal_per_bulan > 0) {
+                    $nom = (int)$nominal_per_bulan;
+                }
+                // ------------------------------------------
+
                 sheets_append('Transaksi_luran', [$id_siswa, $bln, $tahun_aktif, $nom, $timestamp, $metode, $fileUrl]);
                 $disimpan++;
                 $sum_valid += $nom;
@@ -172,6 +226,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             set_flash('Pilih minimal satu bulan dan masukkan nominal yang valid.');
         }
+
         rotate_csrf_token();
         redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
     }
@@ -218,7 +273,8 @@ if (!empty($transaksi_raw)) {
         $thn  = trim($col[2] ?? '');
         $nom  = (int)trim($col[3] ?? 0);
         $waktu = trim($col[4] ?? '-');
-        $metode = trim($col[5] ?? 'TUNAI');
+        $metode = strtoupper(trim($col[5] ?? 'TUNAI'));
+        if ($metode === '') $metode = 'TUNAI';
 
         if ($thn == $tahun_aktif) {
             $payment_matrix[$s_id][$bln] = [
@@ -456,7 +512,7 @@ if (!empty($transaksi_raw)) {
                                                     <li><a class="dropdown-item btn-edit-trigger" href="#" data-id="<?= htmlspecialchars($siswa['id']); ?>" data-nama="<?= htmlspecialchars($siswa['nama']); ?>" data-status="<?= htmlspecialchars($siswa['status']); ?>"><i class="bi bi-pencil-square text-primary me-2"></i>Edit Data</a></li>
                                                     <?php if ($siswa['status'] === 'Aktif'): ?>
                                                         <li><hr class="dropdown-divider"></li>
-                                                        <li><a class="dropdown-item btn-delete-trigger text-danger" href="#" data-id="<?= htmlspecialchars($siswa['id']); ?>" data-nama="<?= htmlspecialchars($siswa['nama']); ?>"><i class="bi bi-trash-fill me-2"></i>Hapus Siswa</a></li>
+                                                        <li><a class="dropdown-item btn-delete-trigger text-danger" href="#" data-id="<?= htmlspecialchars($siswa['id']); ?>" data-nama="<?= htmlspecialchars($siswa['nama']); ?>"><i class="bi bi-archive-fill me-2"></i>Arsipkan Siswa</a></li>
                                                     <?php endif; ?>
                                                 </ul>
                                             </div>
@@ -542,7 +598,7 @@ if (!empty($transaksi_raw)) {
             </div>
         </div>
 
-        <!-- Hapus Siswa -->
+        <!-- Arsipkan Siswa -->
         <div class="modal fade" id="modalDeleteSiswa" tabindex="-1" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">
                 <form class="modal-content border-0 rounded-4 shadow" method="POST" action="">
@@ -550,19 +606,19 @@ if (!empty($transaksi_raw)) {
                     <input type="hidden" name="no_siswa" id="deleteNoSiswa">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token); ?>">
                     <div class="modal-header bg-danger text-white rounded-top-4">
-                        <h5 class="modal-title fw-bold"><i class="bi bi-trash-fill me-2"></i>Hapus Siswa</h5>
+                        <h5 class="modal-title fw-bold"><i class="bi bi-archive-fill me-2"></i>Arsipkan Siswa</h5>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body p-4">
                         <p id="deleteTextLabel" class="mb-0"></p>
                         <div class="alert alert-warning mt-3 mb-0">
                             <i class="bi bi-exclamation-triangle-fill me-2"></i>
-                            Siswa akan <strong>dihapus permanen</strong>. Tidak dapat dibatalkan.
+                            Siswa akan dipindahkan ke status <strong>Arsip</strong>. ID tidak akan dipakai ulang dan riwayat transaksi tetap aman.
                         </div>
                     </div>
                     <div class="modal-footer border-0">
                         <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">Batal</button>
-                        <button type="submit" class="btn btn-danger btn-sm fw-semibold">Ya, Hapus</button>
+                        <button type="submit" class="btn btn-danger btn-sm fw-semibold">Ya, Arsipkan</button>
                     </div>
                 </form>
             </div>
@@ -647,6 +703,8 @@ if (!empty($transaksi_raw)) {
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script>
+        const BULAN_LIST = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+
         // ========== SEARCH ==========
         const searchInput = document.getElementById('searchInput');
         function filterSiswaRows() {
@@ -672,12 +730,12 @@ if (!empty($transaksi_raw)) {
             });
         });
 
-        // ========== DELETE ==========
+        // ========== ARSIPKAN ==========
         document.querySelectorAll('.btn-delete-trigger').forEach(btn => {
             btn.addEventListener('click', function(e) {
                 e.preventDefault();
                 document.getElementById('deleteNoSiswa').value = this.getAttribute('data-id');
-                document.getElementById('deleteTextLabel').innerText = "Yakin ingin menghapus '" + this.getAttribute('data-nama') + "' permanen? ID #" + this.getAttribute('data-id') + " akan dihapus dari sistem.";
+                document.getElementById('deleteTextLabel').innerText = "Yakin ingin mengarsipkan '" + this.getAttribute('data-nama') + "'? ID #" + this.getAttribute('data-id') + " akan disembunyikan dari daftar aktif.";
                 new bootstrap.Modal(document.getElementById('modalDeleteSiswa')).show();
             });
         });
@@ -696,7 +754,14 @@ if (!empty($transaksi_raw)) {
 
         let selectedRows = {};
 
-        // Pasang listener di tombol unpaid
+        function getBulanIndex(bulanNama) {
+            return BULAN_LIST.indexOf(bulanNama);
+        }
+
+        function escapeAttr(str) {
+            return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
         document.querySelectorAll('.btn-quick-pay.unpaid').forEach(btn => {
             btn.addEventListener('click', function() {
                 const id = this.getAttribute('data-id');
@@ -708,26 +773,30 @@ if (!empty($transaksi_raw)) {
                 bmSiswaNamaDisplay.value = nama;
 
                 selectedRows = {};
-                bmBulanChecks.forEach(cb => cb.checked = false);
+                bmBulanChecks.forEach(cb => { cb.checked = false; });
 
-                const targetCheck = document.getElementById('bmCheck' + getBulanIndex(bulan));
-                if (targetCheck) targetCheck.checked = true;
+                const idx = getBulanIndex(bulan);
+                if (idx >= 0 && BULAN_LIST[idx]) {
+                    const targetCheck = document.getElementById('bmCheck' + idx);
+                    if (targetCheck) {
+                        targetCheck.checked = true;
+                        selectedRows[BULAN_LIST[idx]] = 40000;
+                    }
+                }
 
                 updateNominalTable();
                 new bootstrap.Modal(bmModal).show();
             });
         });
 
-        function getBulanIndex(bulanNama) {
-            const list = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
-            return list.indexOf(bulanNama);
-        }
-
         bmBulanChecks.forEach(cb => {
             cb.addEventListener('change', function() {
                 const bulan = this.value;
-                if (this.checked) selectedRows[bulan] = 40000;
-                else delete selectedRows[bulan];
+                if (this.checked) {
+                    if (!selectedRows[bulan]) selectedRows[bulan] = 40000;
+                } else {
+                    delete selectedRows[bulan];
+                }
                 updateNominalTable();
             });
         });
@@ -736,47 +805,56 @@ if (!empty($transaksi_raw)) {
             bmNominalBody.innerHTML = '';
             let total = 0;
             let i = 1;
-            for (const bulan in selectedRows) {
-                const nominal = selectedRows[bulan];
+
+            // Urutkan sesuai urutan kalender Januari-Desember
+            BULAN_LIST.forEach(bulan => {
+                if (!(bulan in selectedRows)) return;
+                const nominal = parseInt(selectedRows[bulan], 10) || 40000;
+                selectedRows[bulan] = nominal;
                 total += nominal;
+
+                const safeBulan = escapeAttr(bulan);
                 const row = document.createElement('tr');
                 row.innerHTML = `
                     <td class="text-center">${i++}</td>
-                    <td>${bulan}</td>
+                    <td>${safeBulan}</td>
                     <td class="text-end">
-                        <select class="form-select form-select-sm bmNominalSelect" data-bulan="${bulan}" style="max-width: 150px; margin-left: auto;">
+                        <select name="nominal_per_bulan[${safeBulan}]" class="form-select form-select-sm bmNominalSelect" data-bulan="${safeBulan}" style="max-width: 150px; margin-left: auto;">
                             <option value="40000" ${nominal === 40000 ? 'selected' : ''}>Rp 40.000</option>
                             <option value="50000" ${nominal === 50000 ? 'selected' : ''}>Rp 50.000</option>
                             <option value="60000" ${nominal === 60000 ? 'selected' : ''}>Rp 60.000</option>
                         </select>
                     </td>
                     <td class="text-center">
-                        <button type="button" class="btn btn-sm btn-danger bmRemoveRow" data-bulan="${bulan}"><i class="bi bi-trash"></i></button>
+                        <button type="button" class="btn btn-sm btn-danger bmRemoveRow" data-bulan="${safeBulan}"><i class="bi bi-trash"></i></button>
                     </td>
                 `;
                 bmNominalBody.appendChild(row);
-            }
+            });
+
             bmTotalDisplay.textContent = 'Rp ' + total.toLocaleString('id-ID');
             bmTotalInput.value = total;
 
             document.querySelectorAll('.bmNominalSelect').forEach(sel => {
                 sel.addEventListener('change', function() {
                     const bln = this.getAttribute('data-bulan');
-                    selectedRows[bln] = parseInt(this.value) || 0;
+                    selectedRows[bln] = parseInt(this.value, 10) || 40000;
                     updateNominalTable();
                 });
             });
+
             document.querySelectorAll('.bmRemoveRow').forEach(btn => {
                 btn.addEventListener('click', function() {
                     const bln = this.getAttribute('data-bulan');
                     delete selectedRows[bln];
-                    document.getElementById('bmCheck' + getBulanIndex(bln)).checked = false;
+                    const idx = getBulanIndex(bln);
+                    const cb = document.getElementById('bmCheck' + idx);
+                    if (cb) cb.checked = false;
                     updateNominalTable();
                 });
             });
         }
 
-        // fix #46: reset submitting state saat modal dibuka
         bmModal.addEventListener('show.bs.modal', function() {
             bmForm.dataset.submitting = '';
             bmSubmitBtn.disabled = false;
@@ -785,7 +863,8 @@ if (!empty($transaksi_raw)) {
 
         bmForm.addEventListener('submit', function(e) {
             if (bmForm.dataset.submitting === '1') { e.preventDefault(); return; }
-            if (Object.keys(selectedRows).length === 0) {
+            const checkedCount = Array.from(bmBulanChecks).filter(cb => cb.checked).length;
+            if (checkedCount === 0 || Object.keys(selectedRows).length === 0) {
                 e.preventDefault();
                 alert('Pilih minimal satu bulan sebelum menyimpan.');
                 return;
@@ -795,7 +874,6 @@ if (!empty($transaksi_raw)) {
             bmSubmitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Memproses...';
         });
 
-        // Cleanup backdrop
         document.querySelectorAll('.modal').forEach(modal => {
             modal.addEventListener('hidden.bs.modal', function() {
                 document.querySelectorAll('.modal-backdrop').forEach(b => b.remove());
