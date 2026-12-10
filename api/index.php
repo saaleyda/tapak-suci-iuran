@@ -277,9 +277,26 @@ if (!empty($transaksi_raw)) {
         if ($metode === '') $metode = 'TUNAI';
 
         if ($thn == $tahun_aktif) {
-            $payment_matrix[$s_id][$bln] = [
-                'nominal' => $nom, 'waktu' => $waktu, 'metode' => $metode
-            ];
+                   // Paksa ubah nama bulan apapun menjadi format teks standar (Januari, Februari, dll)
+        $bln_lower = strtolower(trim($bln));
+        $bln_standar = $bln;
+        
+        if (is_numeric($bln)) {
+            // Jika yang masuk angka (11), ubah ke 'November'
+            $bln_standar = $list_bulan[(int)$bln - 1] ?? $bln;
+        } else {
+            // Jika yang masuk singkatan (Nov), ubah ke 'November'
+            foreach ($list_bulan as $nama_bulan) {
+                if (strpos(strtolower($nama_bulan), $bln_lower) !== false || strpos($bln_lower, strtolower(substr($nama_bulan, 0, 3))) !== false) {
+                    $bln_standar = $nama_bulan;
+                    break;
+                }
+            }
+        }
+
+        $payment_matrix[$s_id][$bln_standar] = [
+            'nominal' => $nom, 'waktu' => $waktu, 'metode' => $metode
+        ];
             $total_kas_semua += $nom;
             if ($metode === 'QRIS') $rekap_bulan_pilihan['qris'] += $nom;
             else $rekap_bulan_pilihan['tunai'] += $nom;
