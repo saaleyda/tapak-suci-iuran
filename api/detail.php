@@ -287,6 +287,22 @@ $csrf_token = ensure_csrf_token();
         .metode-tunai{background:#f1f8e9;color:#33691e;}
         .footer-text{color:var(--text-muted);font-size:.8rem;text-align:center;padding:1rem;margin-top:2rem;}
         @media(max-width:576px){.container{max-width:100%;padding:0 1rem;}.card-body-custom{padding:1.25rem;}.qris-container{max-width:220px;min-height:220px;}}
+                .drop-zone {
+            border: 2px dashed #adb5bd;
+            border-radius: 10px;
+            padding: 20px;
+            text-align: center;
+            background-color: #f8f9fa;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .drop-zone.dragover {
+            background-color: #e9ecef;
+            border-color: var(--primary-dark);
+        }
+        .drop-zone input[type="file"] {
+            display: none;
+        }
     </style>
 </head>
 <body>
@@ -407,11 +423,15 @@ $csrf_token = ensure_csrf_token();
                             </select>
                         </div>
 
-                        <!-- File Bukti -->
-                        <div class="col-12 col-md-6">
-                            <label class="form-label">File Bukti (JPG/PNG/WEBP/PDF, max 5MB)</label>
-                            <input type="file" name="bukti_file" class="form-control" accept=".jpg,.jpeg,.png,.webp,.pdf" required>
-                        </div>
+                        <!-- File Bukti (Drag and Drop) -->
+<div class="col-12 col-md-6">
+    <label class="form-label">File Bukti (JPG/PNG/WEBP/PDF, max 5MB)</label>
+    <div class="drop-zone" id="dropZoneWali">
+        <i class="bi bi-cloud-arrow-up fs-2 text-muted"></i>
+        <div class="text-muted mt-2" id="fileNameDisplay">Tarik file ke sini atau <strong>Klik untuk memilih</strong></div>
+        <input type="file" name="bukti_file" id="fileInputWali" accept=".jpg,.jpeg,.png,.webp,.pdf" required>
+    </div>
+</div>
 
                         <!-- Total Info -->
                         <div class="col-12">
@@ -520,6 +540,42 @@ $csrf_token = ensure_csrf_token();
         }
         bulanChecks.forEach(cb => cb.addEventListener('change', hitungTotal));
         nominalInput.addEventListener('change', hitungTotal); // Ubah ke 'change'
+                // --- FITUR DRAG AND DROP (WALI) ---
+        const dropZoneWali = document.getElementById('dropZoneWali');
+        const fileInputWali = document.getElementById('fileInputWali');
+        const fileNameDisplay = document.getElementById('fileNameDisplay');
+
+        if (dropZoneWali) {
+            dropZoneWali.addEventListener('click', () => fileInputWali.click());
+
+            dropZoneWali.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropZoneWali.classList.add('dragover');
+            });
+
+            dropZoneWali.addEventListener('dragleave', () => {
+                dropZoneWali.classList.remove('dragover');
+            });
+
+            dropZoneWali.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropZoneWali.classList.remove('dragover');
+                if (e.dataTransfer.files.length) {
+                    fileInputWali.files = e.dataTransfer.files;
+                    updateFileName();
+                }
+            });
+
+            fileInputWali.addEventListener('change', updateFileName);
+
+            function updateFileName() {
+                if (fileInputWali.files.length > 0) {
+                    fileNameDisplay.innerHTML = `<strong class="text-success"><i class="bi bi-check-circle"></i> ${fileInputWali.files[0].name}</strong>`;
+                } else {
+                    fileNameDisplay.innerHTML = 'Tarik file ke sini atau <strong>Klik untuk memilih</strong>';
+                }
+            }
+        }
     </script>
 </body>
 </html>

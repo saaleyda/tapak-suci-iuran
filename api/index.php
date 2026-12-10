@@ -656,11 +656,13 @@ if (!empty($transaksi_raw)) {
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label fw-semibold">Upload Bukti (Opsional)</label>
-                                <input type="file" name="bukti_admin" class="form-control" accept="image/*,.pdf">
-                                <small class="text-muted" style="font-size:0.75rem;">*Bisa diisi jika siswa bayar via QRIS</small>
-                            </div>
-                        </div>
+    <label class="form-label fw-semibold">Upload Bukti (Opsional)</label>
+    <div class="drop-zone" id="dropZoneAdmin" style="padding: 10px;">
+        <i class="bi bi-cloud-arrow-up fs-4 text-muted d-block"></i>
+        <small class="text-muted" id="fileNameDisplayAdmin">Tarik file / Klik</small>
+        <input type="file" name="bukti_admin" id="fileInputAdmin" accept="image/*,.pdf">
+    </div>
+</div>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Pilih Bulan Iuran</label>
                             <div class="bulan-grid">
@@ -882,6 +884,42 @@ if (!empty($transaksi_raw)) {
                 document.body.style.paddingRight = '';
             });
         });
+                // --- FITUR DRAG AND DROP (ADMIN) ---
+        const dropZoneAdmin = document.getElementById('dropZoneAdmin');
+        const fileInputAdmin = document.getElementById('fileInputAdmin');
+        const fileNameDisplayAdmin = document.getElementById('fileNameDisplayAdmin');
+
+        if (dropZoneAdmin) {
+            dropZoneAdmin.addEventListener('click', () => fileInputAdmin.click());
+
+            dropZoneAdmin.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropZoneAdmin.classList.add('dragover');
+            });
+
+            dropZoneAdmin.addEventListener('dragleave', () => {
+                dropZoneAdmin.classList.remove('dragover');
+            });
+
+            dropZoneAdmin.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropZoneAdmin.classList.remove('dragover');
+                if (e.dataTransfer.files.length) {
+                    fileInputAdmin.files = e.dataTransfer.files;
+                    updateFileNameAdmin();
+                }
+            });
+
+            fileInputAdmin.addEventListener('change', updateFileNameAdmin);
+
+            function updateFileNameAdmin() {
+                if (fileInputAdmin.files.length > 0) {
+                    fileNameDisplayAdmin.innerHTML = `<strong class="text-success"><i class="bi bi-check-circle"></i> ${fileInputAdmin.files[0].name}</strong>`;
+                } else {
+                    fileNameDisplayAdmin.innerHTML = 'Tarik file / Klik';
+                }
+            }
+        }
     </script>
 </body>
 </html>
