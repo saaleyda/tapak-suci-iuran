@@ -1,6 +1,6 @@
 <?php
 // ==============================================================================
-// INDEX.PHP - Dashboard Admin SPP Tapak Suci Galunggung
+// INDEX.PHP - Dashboard Admin SPP Tapak Suci Galunggung (FIX TAHUN & DROPDOWN)
 // ==============================================================================
 date_default_timezone_set('Asia/Jakarta');
 
@@ -26,7 +26,42 @@ $bulan_pilihan = clean_raw($_GET['filter_bulan'] ?? $bulan_default);
 if (!in_array($bulan_pilihan, $list_bulan, true)) {
     $bulan_pilihan = $bulan_default;
 }
-$tahun_aktif = date('Y');
+
+// ==============================================================================
+// TENTUKAN TAHUN AKTIF & DAFTAR TAHUN DARI DATA TRANSAKSI
+// ==============================================================================
+$transaksi_raw = sheets_read('Transaksi_luran');
+
+$daftar_tahun = [];
+if (!empty($transaksi_raw)) {
+    foreach ($transaksi_raw as $i => $col) {
+        if ($i === 0 || empty($col[0])) continue;
+        $thn = trim($col[2] ?? '');
+        if ($thn !== '' && ctype_digit((string)$thn)) {
+            $daftar_tahun[(int)$thn] = true;
+        }
+    }
+}
+$daftar_tahun = array_keys($daftar_tahun);
+rsort($daftar_tahun); // urutkan dari tahun terbaru
+
+$tahun_sekarang = (int)date('Y');
+$tahun_terbesar_data = !empty($daftar_tahun) ? $daftar_tahun[0] : $tahun_sekarang;
+
+// Prioritas: GET filter_tahun -> tahun terbesar yang ada data -> tahun sekarang
+$tahun_pilihan_raw = clean_raw($_GET['filter_tahun'] ?? '');
+if ($tahun_pilihan_raw !== '' && ctype_digit((string)$tahun_pilihan_raw)) {
+    $tahun_aktif = (int)$tahun_pilihan_raw;
+} else {
+    $tahun_aktif = $tahun_terbesar_data;
+}
+
+if (!in_array($tahun_aktif, $daftar_tahun, true) && $tahun_aktif !== $tahun_sekarang) {
+    $tahun_aktif = $tahun_terbesar_data;
+}
+if (empty($daftar_tahun)) {
+    $daftar_tahun = [$tahun_aktif];
+}
 
 // ==============================================================================
 // POST HANDLERS
@@ -34,7 +69,7 @@ $tahun_aktif = date('Y');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!validate_csrf($_POST['csrf_token'] ?? '')) {
         set_flash('Token keamanan tidak valid. Permintaan ditolak.');
-        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
+        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
     }
 
     $action = $_POST['action'] ?? '';
@@ -58,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash("Siswa baru '$nama_siswa' berhasil ditambahkan dengan ID #$no_urut_baru!");
         }
         rotate_csrf_token();
-        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
+        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
     }
 
     // ---------- EDIT SISWA ----------
@@ -89,10 +124,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash($updated ? "Biodata siswa ID #$old_id berhasil diperbarui!" : 'Siswa tidak ditemukan.');
         }
         rotate_csrf_token();
-        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
+        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
     }
 
-    // ---------- ARSIPKAN SISWA (SOFT DELETE) ----------
+    // ---------- ARSIPKAN SISWA ----------
     if ($action === 'delete_siswa') {
         $id_arsip = clean_raw($_POST['no_siswa'] ?? '');
         if (!empty($id_arsip)) {
@@ -121,10 +156,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         }
         rotate_csrf_token();
-        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
+        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
     }
 
-    // ---------- BAYAR MULTI BULAN (MODAL ADMIN) ----------
+    // ---------- BAYAR MULTI BULAN ----------
     if ($action === 'bayar_multi_bulan') {
         $id_siswa = clean_raw($_POST['siswa_id'] ?? $_POST['no_siswa'] ?? '');
         $metode = strtoupper(clean_raw($_POST['metode'] ?? 'TUNAI'));
@@ -132,12 +167,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $metode = 'TUNAI';
         }
 
-        // --- PERBAIKAN LOGIKA PEMBACAAN BULAN ---
         $raw_bulan = $_POST['bulan'] ?? [];
         $bulan_terpilih = [];
-        
-        // Karena di HTML form menggunakan <input type="checkbox" name="bulan[]" value="NamaBulan">
-        // Maka data yang masuk adalah array biasa: ['November', 'Desember']
         if (is_array($raw_bulan)) {
             foreach ($raw_bulan as $v) {
                 if (is_string($v) && in_array(trim($v), $list_bulan, true)) {
@@ -145,15 +176,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
-        
         $bulan_terpilih = array_values(array_unique($bulan_terpilih));
-        // -----------------------------------------
 
         $nominal_per_bulan = $_POST['nominal_per_bulan'] ?? [];
         $nominal_default = 40000;
         $timestamp = date('Y-m-d H:i:s');
 
-        // --- LOGIKA UPLOAD BUKTI ADMIN ---
         $fileUrl = '';
         if (isset($_FILES['bukti_admin']) && $_FILES['bukti_admin']['error'] === UPLOAD_ERR_OK) {
             $file = $_FILES['bukti_admin'];
@@ -168,7 +196,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 set_flash('Gagal: Ukuran file bukti maksimal 1MB. Silakan kompres terlebih dahulu.');
                 rotate_csrf_token();
-                redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
+                redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
             }
         }
 
@@ -195,10 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     continue;
                 }
 
-                // --- PERBAIKAN LOGIKA PEMBACAAN NOMINAL ---
                 $nom = $nominal_default;
-                
-                // Cek apakah nominal dikirim dalam bentuk array (contoh: nominal_per_bulan['November'] = 50000)
                 if (is_array($nominal_per_bulan) && isset($nominal_per_bulan[$bln])) {
                     $nom_input = (int)$nominal_per_bulan[$bln];
                     if ($nom_input > 0) {
@@ -207,7 +232,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!is_array($nominal_per_bulan) && (int)$nominal_per_bulan > 0) {
                     $nom = (int)$nominal_per_bulan;
                 }
-                // ------------------------------------------
 
                 sheets_append('Transaksi_luran', [$id_siswa, $bln, $tahun_aktif, $nom, $timestamp, $metode, $fileUrl]);
                 $disimpan++;
@@ -228,18 +252,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         rotate_csrf_token();
-        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
+        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
     }
 
     rotate_csrf_token();
-    redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan));
+    redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
 }
 
 // ==============================================================================
-// BACA DATA
+// BACA DATA SISWA
 // ==============================================================================
 $siswa_raw = sheets_read('Master_siswa');
-$transaksi_raw = sheets_read('Transaksi_luran');
 
 $siswa_map = [];
 $list_siswa = [];
@@ -257,6 +280,9 @@ if (!empty($siswa_raw)) {
     usort($list_siswa, fn($a, $b) => (int)$a['id'] - (int)$b['id']);
 }
 
+// ==============================================================================
+// BANGUN PAYMENT MATRIX UNTUK TAHUN AKTIF
+// ==============================================================================
 $payment_matrix = [];
 $total_kas_semua = 0;
 $rekap_bulan_pilihan = [
@@ -277,31 +303,28 @@ if (!empty($transaksi_raw)) {
         if ($metode === '') $metode = 'TUNAI';
 
         if ($thn == $tahun_aktif) {
-                   // Paksa ubah nama bulan apapun menjadi format teks standar (Januari, Februari, dll)
-        $bln_lower = strtolower(trim($bln));
-        $bln_standar = $bln;
-        
-        if (is_numeric($bln)) {
-            // Jika yang masuk angka (11), ubah ke 'November'
-            $bln_standar = $list_bulan[(int)$bln - 1] ?? $bln;
-        } else {
-            // Jika yang masuk singkatan (Nov), ubah ke 'November'
-            foreach ($list_bulan as $nama_bulan) {
-                if (strpos(strtolower($nama_bulan), $bln_lower) !== false || strpos($bln_lower, strtolower(substr($nama_bulan, 0, 3))) !== false) {
-                    $bln_standar = $nama_bulan;
-                    break;
+            $bln_lower = strtolower(trim($bln));
+            $bln_standar = $bln;
+
+            if (is_numeric($bln)) {
+                $bln_standar = $list_bulan[(int)$bln - 1] ?? $bln;
+            } else {
+                foreach ($list_bulan as $nama_bulan) {
+                    if (strpos(strtolower($nama_bulan), $bln_lower) !== false || strpos($bln_lower, strtolower(substr($nama_bulan, 0, 3))) !== false) {
+                        $bln_standar = $nama_bulan;
+                        break;
+                    }
                 }
             }
-        }
 
-        $payment_matrix[$s_id][$bln_standar] = [
-            'nominal' => $nom, 'waktu' => $waktu, 'metode' => $metode
-        ];
+            $payment_matrix[$s_id][$bln_standar] = [
+                'nominal' => $nom, 'waktu' => $waktu, 'metode' => $metode
+            ];
             $total_kas_semua += $nom;
             if ($metode === 'QRIS') $rekap_bulan_pilihan['qris'] += $nom;
             else $rekap_bulan_pilihan['tunai'] += $nom;
 
-            if ($bln === $bulan_pilihan) {
+            if ($bln_standar === $bulan_pilihan) {
                 $rekap_bulan_pilihan['total_uang'] += $nom;
                 $rekap_bulan_pilihan['total_lunas']++;
                 if ($nom === 40000) $rekap_bulan_pilihan['40k'] += $nom;
@@ -409,7 +432,7 @@ if (!empty($transaksi_raw)) {
             </div>
         <?php endif; ?>
 
-        <!-- ===================== STAT CARDS ===================== -->
+        <!-- STAT CARDS -->
         <div class="row mb-4 g-3">
             <div class="col-12 col-md-4">
                 <div class="card-admin bg-white">
@@ -454,7 +477,7 @@ if (!empty($transaksi_raw)) {
             </div>
         </div>
 
-        <!-- ===================== SEARCH + FILTER ===================== -->
+        <!-- SEARCH + FILTER -->
         <div class="row mb-3 g-2">
             <div class="col-12 col-md-5">
                 <div class="input-group search-box">
@@ -462,21 +485,29 @@ if (!empty($transaksi_raw)) {
                     <input type="text" id="searchInput" class="form-control border-start-0" placeholder="Cari nama siswa atau ID...">
                 </div>
             </div>
-            <div class="col-12 col-md-4">
-                <form method="GET" action="">
+            <div class="col-12 col-md-5">
+                <form method="GET" action="" class="d-flex gap-2">
                     <select name="filter_bulan" class="form-select" onchange="this.form.submit()" style="height:100%;">
                         <?php foreach ($list_bulan as $b): ?>
                             <option value="<?= $b; ?>" <?= $b === $bulan_pilihan ? 'selected' : ''; ?>>Rekap: <?= $b; ?></option>
                         <?php endforeach; ?>
                     </select>
+                    <select name="filter_tahun" class="form-select" onchange="this.form.submit()" style="height:100%; max-width:130px;">
+                        <?php foreach ($daftar_tahun as $thn): ?>
+                            <option value="<?= $thn; ?>" <?= $thn == $tahun_aktif ? 'selected' : ''; ?>>Tahun: <?= $thn; ?></option>
+                        <?php endforeach; ?>
+                        <?php if (!in_array($tahun_sekarang, $daftar_tahun, true)): ?>
+                            <option value="<?= $tahun_sekarang; ?>" <?= $tahun_sekarang == $tahun_aktif ? 'selected' : ''; ?>>Tahun: <?= $tahun_sekarang; ?></option>
+                        <?php endif; ?>
+                    </select>
                 </form>
             </div>
-            <div class="col-12 col-md-3">
+            <div class="col-12 col-md-2">
                 <a href="transaksi.php" class="btn btn-dark w-100 rounded-pill py-2 fw-semibold"><i class="bi bi-list-stars me-1"></i> Log Transaksi</a>
             </div>
         </div>
 
-        <!-- ===================== TABEL ===================== -->
+        <!-- TABEL SISWA -->
         <div class="card card-admin bg-white">
             <div class="card-header-admin"><h6><i class="bi bi-table me-2"></i>Data Induk Siswa</h6></div>
             <div class="card-body-admin p-0">
@@ -550,7 +581,7 @@ if (!empty($transaksi_raw)) {
             </div>
         </div>
 
-        <!-- ===================== MODALS ===================== -->
+        <!-- MODALS -->
         <!-- Add Siswa -->
         <div class="modal fade" id="modalAddSiswa" tabindex="-1" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">
@@ -673,13 +704,14 @@ if (!empty($transaksi_raw)) {
                                 </select>
                             </div>
                             <div class="col-md-6">
-    <label class="form-label fw-semibold">Upload Bukti (Opsional)</label>
-    <div class="drop-zone" id="dropZoneAdmin" style="padding: 10px;">
-        <i class="bi bi-cloud-arrow-up fs-4 text-muted d-block"></i>
-        <small class="text-muted" id="fileNameDisplayAdmin">Tarik file / Klik</small>
-        <input type="file" name="bukti_admin" id="fileInputAdmin" accept="image/*,.pdf">
-    </div>
-</div>
+                                <label class="form-label fw-semibold">Upload Bukti (Opsional)</label>
+                                <div class="drop-zone" id="dropZoneAdmin" style="padding: 10px;">
+                                    <i class="bi bi-cloud-arrow-up fs-4 text-muted d-block"></i>
+                                    <small class="text-muted" id="fileNameDisplayAdmin">Tarik file / Klik</small>
+                                    <input type="file" name="bukti_admin" id="fileInputAdmin" accept="image/*,.pdf">
+                                </div>
+                            </div>
+                        </div>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Pilih Bulan Iuran</label>
                             <div class="bulan-grid">
@@ -724,7 +756,6 @@ if (!empty($transaksi_raw)) {
     <script>
         const BULAN_LIST = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
 
-        // ========== SEARCH ==========
         const searchInput = document.getElementById('searchInput');
         function filterSiswaRows() {
             const filter = this.value.toLowerCase();
@@ -737,7 +768,6 @@ if (!empty($transaksi_raw)) {
         searchInput.addEventListener('keyup', filterSiswaRows);
         searchInput.addEventListener('input', filterSiswaRows);
 
-        // ========== EDIT ==========
         document.querySelectorAll('.btn-edit-trigger').forEach(btn => {
             btn.addEventListener('click', function(e) {
                 e.preventDefault();
@@ -749,7 +779,6 @@ if (!empty($transaksi_raw)) {
             });
         });
 
-        // ========== ARSIPKAN ==========
         document.querySelectorAll('.btn-delete-trigger').forEach(btn => {
             btn.addEventListener('click', function(e) {
                 e.preventDefault();
@@ -759,7 +788,6 @@ if (!empty($transaksi_raw)) {
             });
         });
 
-        // ========== BAYAR MULTI ==========
         const bmModal = document.getElementById('modalBayarMulti');
         const bmForm = document.getElementById('formBayarMulti');
         const bmSiswaId = document.getElementById('bmSiswaId');
@@ -825,7 +853,6 @@ if (!empty($transaksi_raw)) {
             let total = 0;
             let i = 1;
 
-            // Urutkan sesuai urutan kalender Januari-Desember
             BULAN_LIST.forEach(bulan => {
                 if (!(bulan in selectedRows)) return;
                 const nominal = parseInt(selectedRows[bulan], 10) || 40000;
@@ -901,23 +928,20 @@ if (!empty($transaksi_raw)) {
                 document.body.style.paddingRight = '';
             });
         });
-                // --- FITUR DRAG AND DROP (ADMIN) ---
+
         const dropZoneAdmin = document.getElementById('dropZoneAdmin');
         const fileInputAdmin = document.getElementById('fileInputAdmin');
         const fileNameDisplayAdmin = document.getElementById('fileNameDisplayAdmin');
 
         if (dropZoneAdmin) {
             dropZoneAdmin.addEventListener('click', () => fileInputAdmin.click());
-
             dropZoneAdmin.addEventListener('dragover', (e) => {
                 e.preventDefault();
                 dropZoneAdmin.classList.add('dragover');
             });
-
             dropZoneAdmin.addEventListener('dragleave', () => {
                 dropZoneAdmin.classList.remove('dragover');
             });
-
             dropZoneAdmin.addEventListener('drop', (e) => {
                 e.preventDefault();
                 dropZoneAdmin.classList.remove('dragover');
@@ -926,7 +950,6 @@ if (!empty($transaksi_raw)) {
                     updateFileNameAdmin();
                 }
             });
-
             fileInputAdmin.addEventListener('change', updateFileNameAdmin);
 
             function updateFileNameAdmin() {
