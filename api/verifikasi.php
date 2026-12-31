@@ -75,15 +75,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $timestamp = date('Y-m-d H:i:s');
 
             if ($sudah_ada) {
-                sheets_update_verification($idVerifikasi, 'Disetujui', 'Admin (system)', $timestamp);
-                set_flash("Transaksi siswa #$idSiswa bulan $bulan sudah ada. Verifikasi ditandai disetujui tanpa duplikasi.");
+                $res = sheets_update_verification($idVerifikasi, 'Disetujui', 'Admin (system)', $timestamp);
+                if (!empty($res['error'])) {
+                    set_flash('Gagal update status verifikasi: ' . $res['error']);
+                } else {
+                    set_flash("Transaksi siswa #$idSiswa bulan $bulan sudah ada. Verifikasi ditandai disetujui tanpa duplikasi.");
+                }
             } else {
-                // Simpan URL/Base64 bukti ke Transaksi_luran (diambil dari server)
                 sheets_append('Transaksi_luran', [
                     $idSiswa, $bulan, $tahun, $nominal, $timestamp, $metode, $fileUrl
                 ]);
-                sheets_update_verification($idVerifikasi, 'Disetujui', 'Admin (system)', $timestamp);
-                set_flash("Bukti disetujui. Transaksi #$idSiswa bulan $bulan dicatat LUNAS.");
+                $res = sheets_update_verification($idVerifikasi, 'Disetujui', 'Admin (system)', $timestamp);
+                if (!empty($res['error'])) {
+                    set_flash('Transaksi dicatat, tapi gagal update status verifikasi: ' . $res['error']);
+                } else {
+                    set_flash("Bukti disetujui. Transaksi #$idSiswa bulan $bulan dicatat LUNAS.");
+                }
             }
             sheets_cache_clear();
         } else {
@@ -99,8 +106,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $alasan = clean_raw($_POST['alasan'] ?? 'Ditolak oleh admin');
 
         if (!empty($idVerifikasi)) {
-            sheets_update_verification($idVerifikasi, 'Ditolak', 'Admin (system)', date('Y-m-d H:i:s'));
-            set_flash('Verifikasi ditolak. Alasan: ' . $alasan);
+            $res = sheets_update_verification($idVerifikasi, 'Ditolak', 'Admin (system)', date('Y-m-d H:i:s'));
+            if (!empty($res['error'])) {
+                set_flash('Gagal menolak verifikasi: ' . $res['error']);
+            } else {
+                set_flash('Verifikasi ditolak. Alasan: ' . $alasan);
+            }
         } else {
             set_flash('ID verifikasi tidak valid.');
         }
@@ -163,7 +174,6 @@ if (!empty($verif_raw)) {
     <title>Verifikasi Bukti Transfer - Tapak Suci</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <!-- Favicon pakai path statis, JANGAN Base64 -->
     <link rel="icon" type="image/jpeg" href="assets/Logo_Tapak_Suci_Galunggung.jpeg">
     <style>
         :root {
@@ -227,7 +237,7 @@ if (!empty($verif_raw)) {
             if (stripos($flash_message, 'disetujui') !== false || stripos($flash_message, 'ditolak') !== false) {
                 $flash_type = stripos($flash_message, 'ditolak') !== false ? 'warning-custom' : 'success-custom';
                 $flash_icon = stripos($flash_message, 'ditolak') !== false ? 'exclamation-triangle' : 'check-circle';
-            } elseif (stripos($flash_message, 'tidak valid') !== false || stripos($flash_message, 'tidak lengkap') !== false) {
+            } elseif (stripos($flash_message, 'tidak valid') !== false || stripos($flash_message, 'tidak lengkap') !== false || stripos($flash_message, 'gagal') !== false) {
                 $flash_type = 'danger-custom';
                 $flash_icon = 'exclamation-triangle';
             }

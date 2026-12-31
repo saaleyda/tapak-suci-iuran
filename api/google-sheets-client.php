@@ -174,9 +174,12 @@ function sheets_update_verification($idVerifikasi, $status, $adminProses = null,
     $fullRow = isset($rows[$rowIndex]) ? $rows[$rowIndex] : [];
     while (count($fullRow) < 12) { $fullRow[] = ''; }
 
+    // Kolom I (index 8) = Status
     $fullRow[8] = $status;
-    if ($adminProses !== null) { $fullRow[10] = $adminProses; }
-    if ($waktuProses !== null)  { $fullRow[11] = $waktuProses; }
+    // Kolom K (index 10) = Waktu_Proses
+    if ($waktuProses !== null)  { $fullRow[10] = $waktuProses; }
+    // Kolom L (index 11) = Admin_Proses
+    if ($adminProses !== null) { $fullRow[11] = $adminProses; }
 
     return sheets_append('Verifikasi_bukti', $fullRow, 'update', $idVerifikasi);
 }
