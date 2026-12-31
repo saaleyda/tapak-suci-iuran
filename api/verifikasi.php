@@ -13,10 +13,11 @@ header("X-Frame-Options: DENY");
 require_once __DIR__ . '/security.php';
 require_once __DIR__ . '/google-sheets-client.php';
 
-require_admin(); // fix #16
+require_admin();
 
 $csrf_token = ensure_csrf_token();
 $flash_message = get_flash();
+$list_bulan = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
 
 // ==============================================================================
 // POST HANDLERS
@@ -33,14 +34,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'approve_verif') {
         $idVerifikasi = clean_raw($_POST['id_verifikasi'] ?? '');
         $idSiswa      = clean_raw($_POST['id_siswa'] ?? '');
-        $bulan        = clean_raw($_POST['bulan'] ?? '');
+        $bulan_raw    = clean_raw($_POST['bulan'] ?? '');
+        $bulan        = $bulan_raw;
+
+        if (is_numeric($bulan_raw)) {
+            $bulan = $list_bulan[(int)$bulan_raw - 1] ?? $bulan_raw;
+        }
         $tahun        = clean_raw($_POST['tahun'] ?? '');
         $nominal      = (int)($_POST['nominal'] ?? 0);
         $metode       = clean_raw($_POST['metode'] ?? 'QRIS');
-        $fileUrl      = clean_raw($_POST['file_url'] ?? '');
+
+        // Ambil file_url langsung dari server (hindari Base64 di form/HTML)
+        $fileUrl = '';
+        $verif_raw = sheets_read_verification();
+        if (!empty($verif_raw)) {
+            foreach ($verif_raw as $i => $row) {
+                if ($i === 0 || empty($row[0])) continue;
+                if (trim($row[0]) === $idVerifikasi) {
+                    $fileUrl = trim($row[7] ?? '');
+                    break;
+                }
+            }
+        }
 
         if (!empty($idVerifikasi) && !empty($idSiswa) && !empty($bulan) && $nominal > 0) {
-            // fix #28: cek transaksi existing, jangan sampai double
             $tx_raw = sheets_read('Transaksi_luran');
             $sudah_ada = false;
             if (!empty($tx_raw)) {
@@ -58,11 +75,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $timestamp = date('Y-m-d H:i:s');
 
             if ($sudah_ada) {
-                // tetap update status verifikasi, tapi tidak append transaksi
                 sheets_update_verification($idVerifikasi, 'Disetujui', 'Admin (system)', $timestamp);
                 set_flash("Transaksi siswa #$idSiswa bulan $bulan sudah ada. Verifikasi ditandai disetujui tanpa duplikasi.");
             } else {
-                // fix #5: simpan file_url ke kolom bukti
+                // Simpan URL/Base64 bukti ke Transaksi_luran (diambil dari server)
                 sheets_append('Transaksi_luran', [
                     $idSiswa, $bulan, $tahun, $nominal, $timestamp, $metode, $fileUrl
                 ]);
@@ -74,7 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash('Data verifikasi tidak lengkap.');
         }
         rotate_csrf_token();
-        redirect('verifikasi.php'); // fix #43: PRG
+        redirect('verifikasi.php');
     }
 
     // ---------- REJECT ----------
@@ -89,7 +105,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash('ID verifikasi tidak valid.');
         }
         rotate_csrf_token();
-        redirect('verifikasi.php'); // fix #43: PRG
+        redirect('verifikasi.php');
     }
 
     rotate_csrf_token();
@@ -131,7 +147,7 @@ if (!empty($verif_raw)) {
             'tahun'         => $tahun,
             'nominal'       => $nominal,
             'metode'        => $metode,
-            'file_url'      => $file_url,
+            'has_bukti'     => !empty($file_url),
             'status'        => $status,
             'waktu_request' => $waktu_format,
         ];
@@ -147,7 +163,8 @@ if (!empty($verif_raw)) {
     <title>Verifikasi Bukti Transfer - Tapak Suci</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link rel="icon" type="image/jpeg" href="data:image/jpeg;base64,<?= base64_encode(file_get_contents(__DIR__ . '/assets/Logo_Tapak_Suci_Galunggung.jpeg')); ?>">
+    <!-- Favicon pakai path statis, JANGAN Base64 -->
+    <link rel="icon" type="image/jpeg" href="assets/Logo_Tapak_Suci_Galunggung.jpeg">
     <style>
         :root {
             --primary-dark:#8B0000; --primary-light:#a00000; --accent-gold:#FFD700;
@@ -261,13 +278,12 @@ if (!empty($verif_raw)) {
                                             <span class="metode-badge <?= $v['metode'] === 'QRIS' ? 'm-qris' : 'm-tunai'; ?>"><?= htmlspecialchars($v['metode']); ?></span>
                                         </td>
                                         <td class="text-center">
-                                            <?php if (!empty($v['file_url'])): ?>
-                                                <button type="button" class="btn btn-sm btn-outline-primary btn-lihat-bukti" 
-                                                    data-img="<?= htmlspecialchars($v['file_url']); ?>" 
-                                                    data-bs-toggle="modal" 
-                                                    data-bs-target="#modalBukti">
+                                            <?php if ($v['has_bukti']): ?>
+                                                <a href="lihat_bukti.php?id=<?= urlencode($v['id_verif']); ?>"
+                                                   target="_blank"
+                                                   class="btn btn-sm btn-outline-primary">
                                                     <i class="bi bi-file-earmark-image me-1"></i> Lihat
-                                                </button>
+                                                </a>
                                             <?php else: ?>
                                                 <span class="text-muted small">-</span>
                                             <?php endif; ?>
@@ -281,7 +297,7 @@ if (!empty($verif_raw)) {
                                                 <span class="status-badge-sm st-ditolak">Ditolak</span>
                                             <?php endif; ?>
                                         </td>
-                                                                                <td class="text-center">
+                                        <td class="text-center">
                                             <?php if ($v['status'] === 'Menunggu'): ?>
                                                 <div class="d-flex justify-content-center gap-2">
                                                     <button type="button" class="btn btn-sm btn-success btn-approve"
@@ -292,7 +308,7 @@ if (!empty($verif_raw)) {
                                                         data-tahun="<?= htmlspecialchars($v['tahun']); ?>"
                                                         data-nominal="<?= $v['nominal']; ?>"
                                                         data-metode="<?= htmlspecialchars($v['metode']); ?>"
-                                                        data-file="<?= htmlspecialchars($v['file_url']); ?>"
+                                                        data-has-bukti="<?= $v['has_bukti'] ? '1' : '0'; ?>"
                                                         data-bs-toggle="modal" data-bs-target="#modalApprove">
                                                         <i class="bi bi-check-circle me-1"></i>ACC
                                                     </button>
@@ -318,22 +334,6 @@ if (!empty($verif_raw)) {
         <p class="footer-text">Sistem Pencatatan Otomatis Real-time Terintegrasi Core Cloud Sheets</p>
     </div>
 
-    <!-- Modal Lihat Bukti -->
-    <div class="modal fade" id="modalBukti" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-lg">
-            <div class="modal-content border-0 rounded-4 shadow">
-                <div class="modal-header bg-dark text-white rounded-top-4">
-                    <h5 class="modal-title fw-bold"><i class="bi bi-image me-2"></i>Bukti Transfer</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
-                </div>
-                <div class="modal-body text-center p-3" style="background-color:#f8f9fa;">
-                    <!-- Tag img akan diisi oleh JavaScript -->
-                    <img id="imgBukti" src="" alt="Bukti Transfer" class="img-fluid rounded" style="max-height: 70vh; object-fit: contain;">
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- Modal Approve -->
     <div class="modal fade" id="modalApprove" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
@@ -346,7 +346,6 @@ if (!empty($verif_raw)) {
                 <input type="hidden" name="tahun" id="vaTahun">
                 <input type="hidden" name="nominal" id="vaNominal">
                 <input type="hidden" name="metode" id="vaMetode">
-                <input type="hidden" name="file_url" id="vaFileUrl">
                 <div class="modal-header bg-success text-white rounded-top-4">
                     <h5 class="modal-title fw-bold"><i class="bi bi-check-circle me-2"></i>Setujui Verifikasi</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
@@ -419,13 +418,15 @@ if (!empty($verif_raw)) {
     <script>
         document.querySelectorAll('.btn-approve').forEach(btn => {
             btn.addEventListener('click', function() {
-                document.getElementById('vaIdVerifikasi').value = this.getAttribute('data-id');
+                const idVerif = this.getAttribute('data-id');
+                const hasBukti = this.getAttribute('data-has-bukti') === '1';
+
+                document.getElementById('vaIdVerifikasi').value = idVerif;
                 document.getElementById('vaIdSiswa').value = this.getAttribute('data-siswa');
                 document.getElementById('vaBulan').value = this.getAttribute('data-bulan');
                 document.getElementById('vaTahun').value = this.getAttribute('data-tahun');
                 document.getElementById('vaNominal').value = this.getAttribute('data-nominal');
                 document.getElementById('vaMetode').value = this.getAttribute('data-metode');
-                document.getElementById('vaFileUrl').value = this.getAttribute('data-file');
 
                 document.getElementById('vaDisplayIdSiswa').value = '#' + this.getAttribute('data-siswa');
                 document.getElementById('vaDisplayNama').value = this.getAttribute('data-nama');
@@ -433,10 +434,9 @@ if (!empty($verif_raw)) {
                 document.getElementById('vaDisplayNominal').value = 'Rp ' + parseInt(this.getAttribute('data-nominal')).toLocaleString('id-ID');
                 document.getElementById('vaDisplayMetode').value = this.getAttribute('data-metode');
 
-                const file = this.getAttribute('data-file');
                 const buktiEl = document.getElementById('vaDisplayBukti');
-                if (file) {
-                    buktiEl.innerHTML = '<button type="button" class="btn btn-sm btn-outline-primary btn-lihat-bukti" data-img="' + file + '" data-bs-toggle="modal" data-bs-target="#modalBukti"><i class="bi bi-file-earmark-image me-1"></i> Lihat Bukti</button>';
+                if (hasBukti) {
+                    buktiEl.innerHTML = '<a href="lihat_bukti.php?id=' + encodeURIComponent(idVerif) + '" target="_blank" class="btn btn-sm btn-outline-primary"><i class="bi bi-file-earmark-image me-1"></i> Lihat Bukti</a>';
                 } else {
                     buktiEl.innerHTML = '<span class="text-muted small">Tidak ada file</span>';
                 }
@@ -446,24 +446,6 @@ if (!empty($verif_raw)) {
         document.querySelectorAll('.btn-reject').forEach(btn => {
             btn.addEventListener('click', function() {
                 document.getElementById('vrIdVerifikasi').value = this.getAttribute('data-id');
-            });
-        });
-
-        // Fitur Modal Lihat Bukti (Termasuk yang di dalam Modal Approve)
-        document.addEventListener('click', function(e) {
-            if (e.target && e.target.closest('.btn-lihat-bukti')) {
-                const imgSrc = e.target.closest('.btn-lihat-bukti').getAttribute('data-img');
-                document.getElementById('imgBukti').src = imgSrc;
-            }
-        });
-
-        // Cleanup modal backdrop
-        document.querySelectorAll('.modal').forEach(modal => {
-            modal.addEventListener('hidden.bs.modal', function() {
-                document.querySelectorAll('.modal-backdrop').forEach(b => b.remove());
-                document.body.classList.remove('modal-open');
-                document.body.style.overflow = '';
-                document.body.style.paddingRight = '';
             });
         });
     </script>
