@@ -30,7 +30,15 @@ if (!in_array($bulan_pilihan, $list_bulan, true)) {
 // ==============================================================================
 // TENTUKAN TAHUN AKTIF & DAFTAR TAHUN DARI DATA TRANSAKSI
 // ==============================================================================
-$transaksi_raw = sheets_read('Transaksi_luran');
+$sheets_read_error = false;
+try {
+    $transaksi_raw = sheets_read('Transaksi_luran');
+} catch (Throwable $e) {
+    error_log('Dashboard: gagal membaca Transaksi_luran: ' . $e);
+    $transaksi_raw = [];
+    $sheets_read_error = true;
+    $message = 'Data Google Sheets sementara tidak dapat dimuat. Silakan coba beberapa saat lagi.';
+}
 
 $daftar_tahun = [];
 if (!empty($transaksi_raw)) {
@@ -67,11 +75,17 @@ if (empty($daftar_tahun)) {
 // POST HANDLERS
 // ==============================================================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if ($sheets_read_error) {
+        set_flash('Permintaan tidak diproses karena data Google Sheets gagal dimuat.');
+        redirect('index.php');
+    }
+
     if (!validate_csrf($_POST['csrf_token'] ?? '')) {
         set_flash('Token keamanan tidak valid. Permintaan ditolak.');
         redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
     }
 
+    try {
     $action = $_POST['action'] ?? '';
 
     // ---------- TAMBAH SISWA ----------
@@ -257,12 +271,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     rotate_csrf_token();
     redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
+    } catch (Throwable $e) {
+        error_log('Dashboard: operasi Google Sheets gagal: ' . $e);
+        set_flash('Permintaan gagal diproses karena ada masalah saat mengakses Google Sheets. Silakan coba lagi.');
+        redirect('index.php?filter_bulan=' . urlencode($bulan_pilihan) . '&filter_tahun=' . urlencode((string)$tahun_aktif));
+    }
 }
 
 // ==============================================================================
 // BACA DATA SISWA
 // ==============================================================================
-$siswa_raw = sheets_read('Master_siswa');
+try {
+    $siswa_raw = sheets_read('Master_siswa');
+} catch (Throwable $e) {
+    error_log('Dashboard: gagal membaca Master_siswa: ' . $e);
+    $siswa_raw = [];
+    $message = 'Data Google Sheets sementara tidak dapat dimuat. Silakan coba beberapa saat lagi.';
+}
 
 $siswa_map = [];
 $list_siswa = [];

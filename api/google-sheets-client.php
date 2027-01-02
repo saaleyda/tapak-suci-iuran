@@ -46,6 +46,216 @@ function sheets_cache_clear($range = null) {
 }
 
 /**
+ * Jalankan request HTTP memakai cURL dan fallback stream untuk respons 404.
+ */
+function sheets_http_request($url, $method = 'GET', $payload = null, $retryPostOn404 = false) {
+    $method = strtoupper($method);
+    $ch = curl_init($url);
+    if ($ch === false) {
+        throw new RuntimeException('cURL tidak dapat diinisialisasi.');
+    }
+
+    $headers = ['Accept: application/json'];
+    if ($method === 'POST') {
+        $headers[] = 'Content-Type: application/json';
+    }
+    $redirectLocation = '';
+
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS => 10,
+        CURLOPT_USERAGENT => 'Mozilla/5.0',
+        CURLOPT_ENCODING => '',
+        CURLOPT_TIMEOUT => ($method === 'POST') ? 30 : 15,
+        CURLOPT_HTTPHEADER => $headers,
+        CURLOPT_HEADERFUNCTION => function ($curl, $header) use (&$redirectLocation) {
+            if (stripos($header, 'Location:') === 0) {
+                $redirectLocation = trim(substr($header, strlen('Location:')));
+            }
+            return strlen($header);
+        },
+    ]);
+    if ($method === 'POST') {
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
+    }
+
+    $response = curl_exec($ch);
+    $curlError = curl_error($ch);
+    $curlErrno = curl_errno($ch);
+    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $effectiveUrl = (string)curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+    curl_close($ch);
+
+    $result = [
+        'response' => $response,
+        'http_code' => $httpCode,
+        'effective_url' => $effectiveUrl !== '' ? $effectiveUrl : $url,
+        'curl_errno' => $curlErrno,
+        'curl_error' => $curlError,
+        'fallback_error' => '',
+        'fallback_effective_url' => '',
+        'redirect_url' => $redirectLocation,
+    ];
+
+    if ($method === 'GET' && ($response === false || $curlErrno !== 0
+        || $httpCode < 200 || $httpCode >= 300)) {
+        $fallback = sheets_http_stream_request($url, 'GET');
+        if ($fallback['response'] !== false && $fallback['http_code'] >= 200 && $fallback['http_code'] < 300) {
+            return $fallback;
+        }
+        $result['fallback_effective_url'] = $fallback['effective_url'];
+        $result['fallback_error'] = $fallback['curl_error'];
+        if ($fallback['http_code'] > 0) {
+            $result['fallback_error'] .= ' (HTTP ' . $fallback['http_code'] . ')';
+        }
+        if ($fallback['response'] !== false) {
+            $result['fallback_response'] = $fallback['response'];
+        }
+    } elseif ($method === 'POST' && ($httpCode === 404 || ($httpCode >= 300 && $httpCode < 400))) {
+        if ($httpCode >= 300 && $httpCode < 400 && $redirectLocation !== '') {
+            $fallbackUrl = sheets_resolve_redirect_url($url, $redirectLocation);
+            $fallback = sheets_http_stream_request($fallbackUrl, 'GET');
+        } elseif ($result['effective_url'] !== $url) {
+            // POST kemungkinan telah diproses; hanya ambil respons redirect, jangan kirim ulang POST.
+            $fallback = sheets_http_stream_request($result['effective_url'], 'GET');
+        } elseif ($retryPostOn404) {
+            $fallback = sheets_http_stream_request($url, 'POST', $payload);
+        } else {
+            // Jangan ulangi append setelah respons ambigu karena dapat mencatat transaksi ganda.
+            $result['fallback_error'] = 'POST fallback dilewati untuk mencegah pengulangan operasi non-idempoten.';
+            return $result;
+        }
+        if ($fallback['response'] !== false && $fallback['http_code'] >= 200 && $fallback['http_code'] < 300) {
+            return $fallback;
+        }
+        $result['fallback_effective_url'] = $fallback['effective_url'];
+        $result['fallback_error'] = $fallback['curl_error'];
+        if ($fallback['http_code'] > 0) {
+            $result['fallback_error'] .= ' (HTTP ' . $fallback['http_code'] . ')';
+        }
+        if ($fallback['response'] !== false) {
+            $result['fallback_response'] = $fallback['response'];
+        }
+    }
+
+    return $result;
+}
+
+/**
+ * Ubah URL redirect relatif menjadi URL absolut.
+ */
+function sheets_resolve_redirect_url($baseUrl, $redirectUrl) {
+    if (preg_match('#^https?://#i', $redirectUrl)) {
+        return $redirectUrl;
+    }
+
+    $base = parse_url($baseUrl);
+    if (!$base || empty($base['scheme']) || empty($base['host'])) {
+        return $redirectUrl;
+    }
+    $origin = $base['scheme'] . '://' . $base['host'];
+    if (isset($base['port'])) {
+        $origin .= ':' . $base['port'];
+    }
+    if (strpos($redirectUrl, '//') === 0) {
+        return $base['scheme'] . ':' . $redirectUrl;
+    }
+    if (strpos($redirectUrl, '/') === 0) {
+        return $origin . $redirectUrl;
+    }
+
+    $basePath = $base['path'] ?? '/';
+    $directory = substr($basePath, 0, strrpos($basePath, '/') + 1);
+    return $origin . $directory . $redirectUrl;
+}
+
+/**
+ * Fallback berbasis stream PHP, mengikuti redirect dan mempertahankan body error.
+ */
+function sheets_http_stream_request($url, $method = 'GET', $payload = null) {
+    $headers = ['Accept: application/json'];
+    if ($method === 'POST') {
+        $headers[] = 'Content-Type: application/json';
+    }
+
+    $options = [
+        'method' => $method,
+        'header' => implode("\r\n", $headers),
+        'timeout' => 30,
+        'ignore_errors' => true,
+        'follow_location' => 1,
+        'max_redirects' => 10,
+        'user_agent' => 'Mozilla/5.0',
+    ];
+    if ($method === 'POST') {
+        $options['content'] = $payload;
+    }
+
+    $context = stream_context_create(['http' => $options]);
+    if (function_exists('error_clear_last')) {
+        error_clear_last();
+    }
+    $stream = @fopen($url, 'rb', false, $context);
+    $response = false;
+    $effectiveUrl = $url;
+    if (is_resource($stream)) {
+        $response = stream_get_contents($stream);
+        $metadata = stream_get_meta_data($stream);
+        if (!empty($metadata['uri'])) {
+            $effectiveUrl = $metadata['uri'];
+        }
+        fclose($stream);
+    }
+
+    $httpCode = 0;
+    $responseHeaders = $http_response_header ?? [];
+    foreach ($responseHeaders as $header) {
+        if (preg_match('/^HTTP\/\S+\s+(\d{3})\b/i', $header, $matches)) {
+            $httpCode = (int)$matches[1];
+        }
+    }
+
+    $lastError = error_get_last();
+    return [
+        'response' => $response,
+        'http_code' => $httpCode,
+        'effective_url' => $effectiveUrl,
+        'curl_errno' => 0,
+        'curl_error' => ($response === false && !empty($lastError['message']))
+            ? 'Stream fallback gagal: ' . $lastError['message']
+            : '',
+        'fallback_error' => '',
+        'fallback_effective_url' => $effectiveUrl,
+        'redirect_url' => '',
+    ];
+}
+
+/**
+ * Format error transport tanpa membuang konteks redirect maupun body respons.
+ */
+function sheets_http_error_message($operation, $url, array $result) {
+    $body = $result['response'] ?? false;
+    if ((!is_string($body) || $body === '') && isset($result['fallback_response'])) {
+        $body = $result['fallback_response'];
+    }
+    $body = is_string($body) ? substr(trim($body), 0, 1000) : '';
+    $body = preg_replace('/[\r\n\t]+/', ' ', $body);
+
+    return $operation . ' gagal'
+        . '; original_url=' . $url
+        . '; effective_url=' . ($result['effective_url'] ?? '')
+        . '; http_code=' . (int)($result['http_code'] ?? 0)
+        . '; curl_errno=' . (int)($result['curl_errno'] ?? 0)
+        . '; curl_error=' . ($result['curl_error'] ?? '')
+        . '; redirect_url=' . ($result['redirect_url'] ?? '')
+        . '; fallback_effective_url=' . ($result['fallback_effective_url'] ?? '')
+        . '; fallback_error=' . ($result['fallback_error'] ?? '')
+        . '; response_body=' . $body;
+}
+
+/**
  * Fungsi untuk membaca data dari sheet.
  */
 function sheets_read($range) {
@@ -68,21 +278,11 @@ function sheets_read($range) {
 
     // 2. Cache kedaluwarsa / tidak ada -> ambil dari Google Apps Script
     $url = WEB_APP_URL . '?sheet=' . urlencode($range) . '&time=' . time();
-    $ch = curl_init($url);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-    $response = curl_exec($ch);
-    $curlError = curl_error($ch);
-    $curlErrno = curl_errno($ch);
-    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-
-    if ($response === false || $curlErrno !== 0) {
-        throw new RuntimeException('Google Sheets read cURL gagal (' . $curlErrno . '): ' . $curlError);
-    }
-    if ($httpCode < 200 || $httpCode >= 300) {
-        throw new RuntimeException('Google Sheets read menerima HTTP ' . $httpCode . '.');
+    $request = sheets_http_request($url, 'GET');
+    $response = $request['response'];
+    if ($response === false || $request['curl_errno'] !== 0
+        || $request['http_code'] < 200 || $request['http_code'] >= 300) {
+        throw new RuntimeException(sheets_http_error_message('Google Sheets read', $url, $request));
     }
 
     $data = json_decode($response, true);
@@ -122,25 +322,16 @@ function sheets_append($range, $data, $action = 'append', $keyId = null) {
         throw new RuntimeException('Data untuk Google Sheets tidak dapat diubah menjadi JSON.');
     }
 
-    $ch = curl_init(WEB_APP_URL);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_POST, true);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 30);
-
-    $response = curl_exec($ch);
-    $curlError = curl_error($ch);
-    $curlErrno = curl_errno($ch);
-    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-
-    if ($response === false || $curlErrno !== 0) {
-        throw new RuntimeException('Google Sheets write cURL gagal (' . $curlErrno . '): ' . $curlError);
-    }
-    if ($httpCode < 200 || $httpCode >= 300) {
-        throw new RuntimeException('Google Sheets write menerima HTTP ' . $httpCode . '.');
+    $request = sheets_http_request(
+        WEB_APP_URL,
+        'POST',
+        $payload,
+        strtolower(trim((string)$action)) === 'update'
+    );
+    $response = $request['response'];
+    if ($response === false || $request['curl_errno'] !== 0
+        || $request['http_code'] < 200 || $request['http_code'] >= 300) {
+        throw new RuntimeException(sheets_http_error_message('Google Sheets write', WEB_APP_URL, $request));
     }
 
     $result = json_decode($response, true);
@@ -153,7 +344,7 @@ function sheets_append($range, $data, $action = 'append', $keyId = null) {
     if (empty($result['success'])) {
         throw new RuntimeException('Google Sheets tidak mengonfirmasi operasi ' . $action . ' berhasil.');
     }
-    $result['http_code'] = $httpCode;
+    $result['http_code'] = $request['http_code'];
 
     // Invalidasi cache hanya setelah Apps Script mengonfirmasi operasi berhasil.
     $action_lower = strtolower(trim((string)$action));

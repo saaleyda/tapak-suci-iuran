@@ -99,7 +99,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 set_flash('Data verifikasi tidak lengkap.');
             }
         } catch (Throwable $e) {
-            set_flash('Gagal memproses persetujuan: ' . $e->getMessage());
+            error_log('Verifikasi: approval gagal: ' . $e);
+            set_flash('Persetujuan gagal diproses karena ada masalah saat mengakses Google Sheets. Silakan coba lagi.');
         }
         rotate_csrf_token();
         redirect('verifikasi.php');
@@ -120,7 +121,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     set_flash('Verifikasi ditolak. Alasan: ' . $alasan);
                 }
             } catch (Throwable $e) {
-                set_flash('Gagal menolak verifikasi: ' . $e->getMessage());
+                error_log('Verifikasi: rejection gagal: ' . $e);
+                set_flash('Penolakan gagal diproses karena ada masalah saat mengakses Google Sheets. Silakan coba lagi.');
             }
         } else {
             set_flash('ID verifikasi tidak valid.');
@@ -136,7 +138,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // ==============================================================================
 // BACA ANTREAN
 // ==============================================================================
-$verif_raw = sheets_read_verification();
+try {
+    $verif_raw = sheets_read_verification();
+} catch (Throwable $e) {
+    error_log('Verifikasi: gagal membaca antrean: ' . $e);
+    $verif_raw = [];
+    $flash_message = 'Antrean Google Sheets sementara tidak dapat dimuat. Silakan coba beberapa saat lagi.';
+}
 $list_verifikasi = [];
 
 if (!empty($verif_raw)) {
