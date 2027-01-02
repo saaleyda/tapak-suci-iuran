@@ -5,7 +5,7 @@
 // Prioritas 1: Environment Variable Vercel
 // Prioritas 2: Environment Variable System
 // Prioritas 3: Manual URL (Nilai Default)
-$script_url = getenv('GOOGLE_SCRIPT_URL') ?: ($_ENV['GOOGLE_SCRIPT_URL'] ?? null) ?: 'https://script.google.com/macros/s/AKfycbxElHI7NAvE3KeojdYdC8TvV6O8M2iomKgxKYAT1HYMdIHfYLmwY3yrDQhRkfpnbfHlFQ/exec';
+$script_url = getenv('GOOGLE_SCRIPT_URL') ?: ($_ENV['GOOGLE_SCRIPT_URL'] ?? null) ?: 'https://script.google.com/macros/s/AKfycbwsbKVcLC2aIwlpcuSMRc6LkHdZXfDNDbtesH3AJYhRZJ5l7ZB1exFSgNG9xsTgfmgZkQ/exec';
 
 define('WEB_APP_URL', $script_url);
 
