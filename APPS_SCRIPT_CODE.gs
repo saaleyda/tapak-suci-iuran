@@ -109,7 +109,14 @@ function doPost(e) {
       for (var i = 1; i < idColumn.length; i++) {
         if (idColumn[i][0] && idColumn[i][0].toString().trim() === keyId) {
           var rowNum = i + 1;
-          sheet.getRange(rowNum, 1, 1, params.values.length).setValues([params.values]);
+          var lastColumn = sheet.getLastColumn();
+          if (!Array.isArray(params.values) || lastColumn < 1) {
+            return createJsonResponse({error: "Data update tidak valid"});
+          }
+          var updatedRow = params.values.slice(0, lastColumn);
+          while (updatedRow.length < lastColumn) updatedRow.push('');
+          sheet.getRange(rowNum, 1, 1, lastColumn).setValues([updatedRow]);
+          SpreadsheetApp.flush();
           return createJsonResponse({success: true, action: "update"});
         }
       }

@@ -73,26 +73,32 @@ function sheets_read($range) {
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     curl_setopt($ch, CURLOPT_TIMEOUT, 15);
     $response = curl_exec($ch);
-    if (curl_errno($ch)) {
-        curl_close($ch);
-        // Fallback: cache basi jika ada
-        if (is_file($cache_file)) {
-            $stale = @file_get_contents($cache_file);
-            if ($stale !== false) {
-                $decoded_stale = json_decode($stale, true);
-                if (is_array($decoded_stale) && isset($decoded_stale['values']) && is_array($decoded_stale['values'])) {
-                    return $decoded_stale['values'];
-                }
-            }
-        }
-        return [];
-    }
+    $curlError = curl_error($ch);
+    $curlErrno = curl_errno($ch);
+    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
-    $data = json_decode($response, true);
-    $values = isset($data['values']) ? $data['values'] : [];
+    if ($response === false || $curlErrno !== 0) {
+        throw new RuntimeException('Google Sheets read cURL gagal (' . $curlErrno . '): ' . $curlError);
+    }
+    if ($httpCode < 200 || $httpCode >= 300) {
+        throw new RuntimeException('Google Sheets read menerima HTTP ' . $httpCode . '.');
+    }
 
-    // 3. Simpan hasil segar ke transient cache
+    $data = json_decode($response, true);
+    if (!is_array($data)) {
+        throw new RuntimeException('Google Sheets read mengembalikan JSON tidak valid.');
+    }
+    if (!empty($data['error'])) {
+        throw new RuntimeException('Google Sheets read gagal: ' . $data['error']);
+    }
+    if (!isset($data['values']) || !is_array($data['values'])) {
+        throw new RuntimeException('Google Sheets read tidak mengembalikan data values yang valid.');
+    }
+
+    $values = $data['values'];
+
+    // Simpan hasil segar ke transient cache.
     @file_put_contents(
         $cache_file,
         json_encode(['cached_at' => time(), 'values' => $values]),
@@ -112,6 +118,9 @@ function sheets_append($range, $data, $action = 'append', $keyId = null) {
         'keyId'  => $keyId,
         'values' => $data
     ]);
+    if ($payload === false) {
+        throw new RuntimeException('Data untuk Google Sheets tidak dapat diubah menjadi JSON.');
+    }
 
     $ch = curl_init(WEB_APP_URL);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -122,14 +131,31 @@ function sheets_append($range, $data, $action = 'append', $keyId = null) {
     curl_setopt($ch, CURLOPT_TIMEOUT, 30);
 
     $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlError = curl_error($ch);
+    $curlErrno = curl_errno($ch);
+    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
+    if ($response === false || $curlErrno !== 0) {
+        throw new RuntimeException('Google Sheets write cURL gagal (' . $curlErrno . '): ' . $curlError);
+    }
+    if ($httpCode < 200 || $httpCode >= 300) {
+        throw new RuntimeException('Google Sheets write menerima HTTP ' . $httpCode . '.');
+    }
+
     $result = json_decode($response, true);
-    if (!is_array($result)) { $result = []; }
+    if (!is_array($result)) {
+        throw new RuntimeException('Google Sheets write mengembalikan JSON tidak valid.');
+    }
+    if (!empty($result['error'])) {
+        throw new RuntimeException('Google Sheets write gagal: ' . $result['error']);
+    }
+    if (empty($result['success'])) {
+        throw new RuntimeException('Google Sheets tidak mengonfirmasi operasi ' . $action . ' berhasil.');
+    }
     $result['http_code'] = $httpCode;
 
-    // Invalidasi cache otomatis setelah tulis
+    // Invalidasi cache hanya setelah Apps Script mengonfirmasi operasi berhasil.
     $action_lower = strtolower(trim((string)$action));
     if (in_array($action_lower, ['append', 'update', 'delete'], true)) {
         sheets_cache_clear();
@@ -171,7 +197,7 @@ function sheets_update_verification($idVerifikasi, $status, $adminProses = null,
         return ['error' => 'ID verifikasi tidak ditemukan'];
     }
 
-    $fullRow = isset($rows[$rowIndex]) ? $rows[$rowIndex] : [];
+    $fullRow = array_slice($rows[$rowIndex] ?? [], 0, 12);
     while (count($fullRow) < 12) { $fullRow[] = ''; }
 
     // Kolom I (index 8) = Status

@@ -124,21 +124,11 @@ function rotate_csrf_token() {
  */
 function validate_csrf($submitted) {
     $stored = $_COOKIE['csrf_token'] ?? '';
-    
-    // Jika token kosong, tolak
-    if (empty($stored) || empty($submitted)) return false;
-    
-    // 1. Cek kecocokan persis (Standar)
-    if (hash_equals($stored, $submitted)) return true;
-
-    // 2. FALLBACK VERCEL: 
-    // Jika token berbeda tapi panjangnya sama (64 karakter),
-    // berarti ini cuma glitch serverless Vercel. Izinkan!
-    if (strlen($stored) === 64 && strlen($submitted) === 64) {
-        return true; 
-    }
-
-    return false;
+    return is_string($stored)
+        && is_string($submitted)
+        && $stored !== ''
+        && $submitted !== ''
+        && hash_equals($stored, $submitted);
 }
 
 /**

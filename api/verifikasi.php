@@ -44,57 +44,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $nominal      = (int)($_POST['nominal'] ?? 0);
         $metode       = clean_raw($_POST['metode'] ?? 'QRIS');
 
-        // Ambil file_url langsung dari server (hindari Base64 di form/HTML)
-        $fileUrl = '';
-        $verif_raw = sheets_read_verification();
-        if (!empty($verif_raw)) {
-            foreach ($verif_raw as $i => $row) {
-                if ($i === 0 || empty($row[0])) continue;
-                if (trim($row[0]) === $idVerifikasi) {
-                    $fileUrl = trim($row[7] ?? '');
-                    break;
-                }
-            }
-        }
-
-        if (!empty($idVerifikasi) && !empty($idSiswa) && !empty($bulan) && $nominal > 0) {
-            $tx_raw = sheets_read('Transaksi_luran');
-            $sudah_ada = false;
-            if (!empty($tx_raw)) {
-                foreach ($tx_raw as $i => $col) {
-                    if ($i === 0 || empty($col[0])) continue;
-                    if (trim($col[0]) === $idSiswa
-                        && trim($col[1] ?? '') === $bulan
-                        && trim($col[2] ?? '') == $tahun) {
-                        $sudah_ada = true;
+        try {
+            // Ambil file_url langsung dari server (hindari Base64 di form/HTML)
+            $fileUrl = '';
+            $verif_raw = sheets_read_verification();
+            if (!empty($verif_raw)) {
+                foreach ($verif_raw as $i => $row) {
+                    if ($i === 0 || empty($row[0])) continue;
+                    if (trim($row[0]) === $idVerifikasi) {
+                        $fileUrl = trim($row[7] ?? '');
                         break;
                     }
                 }
             }
 
-            $timestamp = date('Y-m-d H:i:s');
+            if (!empty($idVerifikasi) && !empty($idSiswa) && !empty($bulan) && $nominal > 0) {
+                $tx_raw = sheets_read('Transaksi_luran');
+                $sudah_ada = false;
+                if (!empty($tx_raw)) {
+                    foreach ($tx_raw as $i => $col) {
+                        if ($i === 0 || empty($col[0])) continue;
+                        if (trim($col[0]) === $idSiswa
+                            && trim($col[1] ?? '') === $bulan
+                            && trim($col[2] ?? '') == $tahun) {
+                            $sudah_ada = true;
+                            break;
+                        }
+                    }
+                }
 
-            if ($sudah_ada) {
-                $res = sheets_update_verification($idVerifikasi, 'Disetujui', 'Admin (system)', $timestamp);
-                if (!empty($res['error'])) {
-                    set_flash('Gagal update status verifikasi: ' . $res['error']);
+                $timestamp = date('Y-m-d H:i:s');
+
+                if ($sudah_ada) {
+                    $res = sheets_update_verification($idVerifikasi, 'Disetujui', 'Admin (system)', $timestamp);
+                    if (!empty($res['error'])) {
+                        set_flash('Gagal update status verifikasi: ' . $res['error']);
+                    } else {
+                        sheets_cache_clear();
+                        set_flash("Transaksi siswa #$idSiswa bulan $bulan sudah ada. Verifikasi ditandai disetujui tanpa duplikasi.");
+                    }
                 } else {
-                    set_flash("Transaksi siswa #$idSiswa bulan $bulan sudah ada. Verifikasi ditandai disetujui tanpa duplikasi.");
+                    sheets_append('Transaksi_luran', [
+                        $idSiswa, $bulan, $tahun, $nominal, $timestamp, $metode, $fileUrl
+                    ]);
+                    $res = sheets_update_verification($idVerifikasi, 'Disetujui', 'Admin (system)', $timestamp);
+                    if (!empty($res['error'])) {
+                        set_flash('Transaksi dicatat, tapi gagal update status verifikasi: ' . $res['error']);
+                    } else {
+                        sheets_cache_clear();
+                        set_flash("Bukti disetujui. Transaksi #$idSiswa bulan $bulan dicatat LUNAS.");
+                    }
                 }
             } else {
-                sheets_append('Transaksi_luran', [
-                    $idSiswa, $bulan, $tahun, $nominal, $timestamp, $metode, $fileUrl
-                ]);
-                $res = sheets_update_verification($idVerifikasi, 'Disetujui', 'Admin (system)', $timestamp);
-                if (!empty($res['error'])) {
-                    set_flash('Transaksi dicatat, tapi gagal update status verifikasi: ' . $res['error']);
-                } else {
-                    set_flash("Bukti disetujui. Transaksi #$idSiswa bulan $bulan dicatat LUNAS.");
-                }
+                set_flash('Data verifikasi tidak lengkap.');
             }
-            sheets_cache_clear();
-        } else {
-            set_flash('Data verifikasi tidak lengkap.');
+        } catch (Throwable $e) {
+            set_flash('Gagal memproses persetujuan: ' . $e->getMessage());
         }
         rotate_csrf_token();
         redirect('verifikasi.php');
@@ -106,11 +111,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $alasan = clean_raw($_POST['alasan'] ?? 'Ditolak oleh admin');
 
         if (!empty($idVerifikasi)) {
-            $res = sheets_update_verification($idVerifikasi, 'Ditolak', 'Admin (system)', date('Y-m-d H:i:s'));
-            if (!empty($res['error'])) {
-                set_flash('Gagal menolak verifikasi: ' . $res['error']);
-            } else {
-                set_flash('Verifikasi ditolak. Alasan: ' . $alasan);
+            try {
+                $res = sheets_update_verification($idVerifikasi, 'Ditolak', 'Admin (system)', date('Y-m-d H:i:s'));
+                if (!empty($res['error'])) {
+                    set_flash('Gagal menolak verifikasi: ' . $res['error']);
+                } else {
+                    sheets_cache_clear();
+                    set_flash('Verifikasi ditolak. Alasan: ' . $alasan);
+                }
+            } catch (Throwable $e) {
+                set_flash('Gagal menolak verifikasi: ' . $e->getMessage());
             }
         } else {
             set_flash('ID verifikasi tidak valid.');
